@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" alt="text2sql" width="360">
+  </picture>
+</p>
+
 # text2sql
 
 Autocomplete, English to SQL, and SQL explanations with a model that runs entirely on your own machine. No API keys, no cloud, and your schema and queries never leave your computer.
