@@ -23,7 +23,7 @@ Base Qwen is the same 3B model before fine-tuning. Scores are accuracy on BIRD M
 | [Qwen 3B Q8](https://huggingface.co/JackyJoh/Qwen2.5-Coder-3B-SQL) (recommended) | 3.1 GB | 3.7 GB |
 | [Custom 400M](https://huggingface.co/JackyJoh/Cecil-400M-SQL) | 0.8 GB | 1.5 GB |
 
-**Download:** both models are on Hugging Face, at [JackyJoh/Qwen2.5-Coder-3B-SQL](https://huggingface.co/JackyJoh/Qwen2.5-Coder-3B-SQL) and [JackyJoh/Cecil-400M-SQL](https://huggingface.co/JackyJoh/Cecil-400M-SQL). They're GGUF files that run in llama.cpp. The Qwen repo also has a full-precision BF16 file if you want to make your own quants.
+**Download:** both models are on Hugging Face; GGUF; runs in llama.cpp. Qwen variant is also provided in a full-precision BF16 file.
 
 ## Usage
 
