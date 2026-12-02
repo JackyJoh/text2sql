@@ -1,0 +1,4 @@
+<!-- The E4 mark with no tile behind it, for inline use next to text (the hover header).
+     The viewBox leaves empty space above the mark: Markdown images sit on the text baseline,
+     so the padding lowers the drawing to line up with the text beside it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2.5 -9 66 66" width="66" height="66"><g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.5"><g stroke="#F6F5F2"><ellipse cx="26" cy="16" rx="17" ry="6"/><path d="M9 16v32c0 3.3 7.6 6 17 6s17-2.7 17-6V16"/></g><path d="M53 14h9M57.5 14v36M53 50h9" stroke="#F27A33"/></g></svg>

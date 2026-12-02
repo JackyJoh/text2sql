@@ -15,10 +15,30 @@
     "commands": [
       {
         "command": "text2sql.explainSelection",
-        "title": "Explain Selection",
-        "category": "text2sql"
+        "title": "text2sql: Explain"
+      },
+      {
+        "command": "text2sql.insertComment",
+        "title": "Insert as Comment"
+      },
+      {
+        "command": "text2sql.copy",
+        "title": "Copy"
       }
-    ]
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "text2sql.explainSelection",
+          "when": "editorHasSelection",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        { "command": "text2sql.insertComment", "when": "false" },
+        { "command": "text2sql.copy", "when": "false" }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
