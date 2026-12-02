@@ -7,7 +7,7 @@ name = "text2sql"
 version = "0.0.1"
 description = "Local-model SQL autocomplete, English to SQL, and SQL explanations."
 requires-python = ">=3.12"
-dependencies = ["requests"]
+dependencies = ["requests", "pygls>=3,<4"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

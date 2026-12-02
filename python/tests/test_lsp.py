@@ -1,0 +1,114 @@
+"""The language server, against a fake llama-server (tests/fake_server.py), so no GPU.
+
+Most tests call handle_explain() directly. The last one starts the real server process and
+talks to it the way an editor would."""
+import asyncio
+import sqlite3
+import sys
+from contextlib import closing
+
+import pytest
+from lsprotocol import types
+from pygls.exceptions import JsonRpcException
+from pygls.lsp.client import LanguageClient
+
+from fake_server import FakeServer
+from text2sql.config import load_model_config
+from text2sql.explain import MAX_ANSWER_TOKENS
+from text2sql.lsp import EXPLAIN, Settings, file_name, handle_explain, load_schema
+
+QWEN = load_model_config("qwen2.5-coder-3b-sql")
+SCHEMA = "CREATE TABLE t (\n  x integer\n);"
+
+
+@pytest.fixture
+def server():
+    s = FakeServer(reply="Returns x from t.")
+    yield s
+    s.close()
+
+
+def settings(url):
+    return Settings(schema_ddl=SCHEMA, dialect="sqlite", config=QWEN, url=url)
+
+
+def test_explain_returns_text(server):
+    assert handle_explain(settings(server.url), "SELECT x FROM t", "C:\\app\\q.py") == \
+        {"text": "Returns x from t."}
+
+
+def test_only_the_file_name_reaches_the_model(server):
+    handle_explain(settings(server.url), "SELECT x FROM t", "C:\\Users\\me\\app\\q.py")
+    _, body = server.requests[1]
+    assert "<|repo_name|>q.py\n" in body["prompt"]
+    assert "Users" not in body["prompt"]
+
+
+@pytest.mark.parametrize("path", ["C:\\a\\b\\q.py", "/home/a/b/q.py", "q.py"])
+def test_file_name(path):
+    assert file_name(path) == "q.py"
+
+
+def test_too_long_is_a_readable_error():
+    s = FakeServer(n_tokens=QWEN.context)
+    try:
+        with pytest.raises(JsonRpcException, match="too long") as e:
+            handle_explain(settings(s.url), "SELECT 1", "q.py")
+        assert e.value.code == types.LSPErrorCodes.RequestFailed
+    finally:
+        s.close()
+
+
+def test_no_model_server_is_a_readable_error():
+    with pytest.raises(JsonRpcException, match="Is llama-server running"):
+        handle_explain(settings("http://127.0.0.1:9"), "SELECT 1", "q.py")   # nothing listens on 9
+
+
+def test_schema_from_sql_file(tmp_path):
+    f = tmp_path / "shop.sql"
+    f.write_text(SCHEMA + "\n\n")
+    assert load_schema(f) == SCHEMA
+
+
+def test_schema_from_sqlite_file(tmp_path):
+    f = tmp_path / "shop.db"
+    with closing(sqlite3.connect(f)) as con:
+        con.execute("CREATE TABLE customers (id integer PRIMARY KEY, country text)")
+        con.executemany("INSERT INTO customers (country) VALUES (?)", [("DE",), ("US",)])
+        con.commit()
+    assert load_schema(f) == (
+        "CREATE TABLE customers (\n"
+        "  id integer PRIMARY KEY,\n"
+        "  country text  -- e.g. 'DE', 'US'\n"
+        ");")
+
+
+def test_schema_other_file_type(tmp_path):
+    with pytest.raises(ValueError, match=".sql or SQLite"):
+        load_schema(tmp_path / "shop.csv")
+
+
+def test_end_to_end_over_lsp(server, tmp_path):
+    """Start `python -m text2sql.lsp` and send it real LSP messages, like an editor would."""
+    schema = tmp_path / "shop.sql"
+    schema.write_text(SCHEMA)
+
+    async def session():
+        client = LanguageClient("test-client", "0")
+        await client.start_io(sys.executable, "-m", "text2sql.lsp", "--schema", str(schema),
+                              "--dialect", "sqlite", "--url", server.url)
+        try:
+            await client.initialize_async(types.InitializeParams(capabilities=types.ClientCapabilities()))
+            client.initialized(types.InitializedParams())
+            result = await asyncio.wait_for(client.protocol.send_request_async(
+                EXPLAIN, {"sql": "SELECT x FROM t", "path": "q.py"}), timeout=30)
+            await client.shutdown_async(None)
+            client.exit(None)
+            return result
+        finally:
+            await client.stop()
+
+    result = asyncio.run(session())
+    assert result.text == "Returns x from t."
+    _, body = server.requests[1]
+    assert body["n_predict"] == MAX_ANSWER_TOKENS

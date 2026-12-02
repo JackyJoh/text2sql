@@ -37,3 +37,14 @@ def call_model(prompt: str, max_tokens: int = 256, stop: list[str] | None = None
     r= requests.post(url = f"{url}/completion", json= model_prompt, timeout= timeout)
     r.raise_for_status()
     return r.json()["content"]
+
+
+def count_tokens(text: str, url: str = DEFAULT_URL, timeout: float = 30.0) -> int:
+    """How many tokens text is for the loaded model, asked of the server's own tokenizer.
+
+    POST {url}/tokenize with {"content": text}; the answer is {"tokens": [ids...]}.
+    Exact for whichever model the server loaded, so no tokenizer is needed on this side.
+    """
+    r = requests.post(f"{url}/tokenize", json={"content": text}, timeout=timeout)
+    r.raise_for_status()
+    return len(r.json()["tokens"])
