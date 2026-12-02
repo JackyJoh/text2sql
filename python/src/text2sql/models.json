@@ -1,0 +1,22 @@
+{
+  "qwen2.5-coder-3b-sql": {
+    "context": 2048,
+    "tokens": {
+      "repo_name": "<|repo_name|>",
+      "file_sep": "<|file_sep|>",
+      "fim_prefix": "<|fim_prefix|>",
+      "fim_suffix": "<|fim_suffix|>",
+      "fim_middle": "<|fim_middle|>"
+    }
+  },
+  "cecil-400m-sql": {
+    "context": 2048,
+    "tokens": {
+      "repo_name": "<repo_name>",
+      "file_sep": "<file_sep>",
+      "fim_prefix": "<issue_start>",
+      "fim_suffix": "<issue_comment>",
+      "fim_middle": "<issue_closed>"
+    }
+  }
+}

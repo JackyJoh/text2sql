@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "text2sql"
+version = "0.0.1"
+description = "Local-model SQL autocomplete, English to SQL, and SQL explanations."
+requires-python = ">=3.12"
+dependencies = ["requests"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+text2sql = ["models.json"]   # ship the model configs inside the package
