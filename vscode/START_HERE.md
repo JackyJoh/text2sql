@@ -10,7 +10,7 @@ LSP (Language Server Protocol) is the standard way editors talk to language tool
 
 **Autocomplete.** The user types in a .sql file or in a SQL string inside Python or TypeScript. A gray suggestion appears at the cursor, like Copilot's, and Tab accepts it.
 
-**Explain.** The user highlights a query, right-clicks, and clicks "Explain". A popup shows what the query does in one plain sentence, styled like Copilot's "Fix" buttons.
+**Explain.** The user highlights a query, right-clicks, and chooses **text2sql: Explain**. A hover box shows what the query does in one plain sentence, with the model's speed, and links to insert it as a comment above the query or copy it.
 
 ## Requirements
 
@@ -20,35 +20,49 @@ LSP (Language Server Protocol) is the standard way editors talk to language tool
 
 ## Undecided
 
-- **Install.** How the user gets the Python package and the model file. The current leaning is that the extension installs them.
-- **The explain popup.** The exact look is still to be designed.
+- **Install.** How the user gets the Python package, llama-server, and the model file. The current leaning is that the extension installs them.
+- **Settings.** Which settings the extension exposes and their defaults. For now, every path is hard-coded at the top of `src/extension.ts`.
 
 ## What exists and what's new
 
 | Part | State |
 |---|---|
-| Extension skeleton | New |
-| Starting and connecting to the Python LSP server | New; waits on the server in `python/` |
+| Extension skeleton | Done |
+| Starting and connecting to the Python LSP server | Done |
+| Right-click "Explain" and the hover box | Done |
+| Settings | New |
 | Showing gray autocomplete suggestions | New |
 | Spotting SQL inside Python and TypeScript strings | New; approach to be determined while building |
-| Right-click "Explain" and the popup | New |
 
-## First task
+## Setup
 
-Create an empty extension and get it running. This doesn't need the Python server, so it can start now.
-
-1. **Install Node.js** (the LTS version) if it isn't already installed. VS Code extensions run on it.
-2. **Create the extension** with VS Code's starter generator, from `vscode/`:
+1. **Set up `python/` first** (its `START_HERE.md`): the venv, and llama-server running on port 8080.
+2. **Install Node.js** (the LTS version). VS Code extensions run on it.
+3. **Install the extension's packages.** From `vscode/text2sql/`:
 
    ```
-   npx --package yo --package generator-code -- yo code
+   npm install
    ```
 
-   It asks a few questions in the terminal. Pick "New Extension (TypeScript)", name it `text2sql`, and answer **No** to "Initialize a git repository?", since this repo already has one. The defaults are fine for the rest. It creates the extension in `vscode/text2sql/`.
-3. **Run it.** Open `vscode/text2sql/` in VS Code and press F5. A second VS Code window opens with the extension loaded, and running its "Hello World" command from the command palette (Ctrl+Shift+P) shows a message.
+4. **Run it.** Open the **repo root** in VS Code and press F5. That compiles the TypeScript (and keeps recompiling on save), then opens a second VS Code window with the extension loaded. In that window, open `examples/shop/db_queries.py`, highlight a query, right-click, and choose **text2sql: Explain**.
 
-Done when the Hello World command works in that second window.
+Things to know:
 
-The MVP is in `devlog.md` at the repo root, and the Python side is in `python/START_HERE.md`.
+- **Paths are hard-coded** at the top of `src/extension.ts`: the venv's Python, the example schema, the dialect, and the model. They assume this repo's layout and Windows. Change them there until settings exist.
+- **The second window loads no other extensions** (`--disable-extensions` in the root `.vscode/launch.json`). With all of them loaded, one of them crashed it.
+- **After an edit,** restart with Ctrl+Shift+F5. That also restarts the Python server, so Python edits load too.
+- **Logs:** in the second window, Output panel → **text2sql** shows the Python server's output.
+
+## Layout
+
+```
+vscode/text2sql/
+  package.json        commands and the right-click menu entry
+  src/extension.ts    everything: starting the server, the request, the hover
+  media/              the logo
+  out/                compiled JavaScript (not committed)
+```
+
+The MVP and progress so far are in `devlog.md` at the repo root, and the Python side is in `python/START_HERE.md`.
 
 Update this file as you build.

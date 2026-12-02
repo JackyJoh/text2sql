@@ -32,12 +32,18 @@ Base Qwen is the same 3B model before fine-tuning. Scores are accuracy on BIRD M
 
 **Download:** both models are on Hugging Face; GGUF; runs in llama.cpp. Qwen variant is also provided in a full-precision BF16 file.
 
-## Usage
+## How it works
 
-Coming soon.
+Explain is the first feature, built as a VS Code extension.
+
+Highlight a SQL query, in a .sql file or inside a string in your code, then right-click and choose **text2sql: Explain**. A box appears with one sentence describing what the query does, with links to insert it as a comment above the query or copy it.
+
+Behind the scenes, the extension starts a small helper program on your machine. It turns your query and your schema into a prompt and asks the model, which runs locally through llama.cpp. Nothing is sent anywhere.
+
+Install steps will come once the extension has its settings.
 
 ## What you'll be able to do
 
+- **Explain SQL:** highlight a query, see what it does in plain English. This one works today.
 - **Autocomplete:** finish your SQL as you type, in .sql files or in queries inside your code.
 - **English to SQL:** write what you need in plain English and get the SQL for it.
-- **Explain SQL:** highlight a query, see what it does in plain English.

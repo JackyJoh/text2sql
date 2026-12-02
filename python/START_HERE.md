@@ -25,7 +25,7 @@ Names in these sketches aren't final.
 ## Requirements
 
 - **Postgres and SQLite.**
-- **Local model only.** The model runs on the user's machine through llama-server, a program from llama.cpp that loads the model file and answers requests over HTTP. Nothing is sent to the cloud. The model files aren't on Hugging Face yet, so get them from the project owner.
+- **Local model only.** The model runs on the user's machine through llama-server, a program from llama.cpp that loads the model file and answers requests over HTTP. Nothing is sent to the cloud. The model files are on Hugging Face (links in the root `README.md`).
 - **Schemas from a live connection or from DDL in the code,** turned into the compact format the model was trained on (see the prompt format in `devlog.md`).
 - **Test before showing.** Every suggestion is tested on the database first, without changing any data, so broken SQL never reaches the user.
 - **Read-only by default.** Generated SQL can't change data unless the developer allows it.
@@ -35,41 +35,67 @@ Names in these sketches aren't final.
 
 | Part | State |
 |---|---|
-| Prompt building (`PromptInput`, `build()`) | Exists in the model repo; copy it |
-| Schema from SQLite | Exists; copy it |
-| Model call (`call_model()`) | Exists; copy it |
+| Prompt building (`PromptInput`, `build()`), with each model's markers from `models.json` | Done |
+| Model call (`call_model()`, `count_tokens()`), with optional streaming | Done |
+| `explain()`: one query in, one sentence out | Done |
+| LSP server with the `text2sql/explain` request | Done |
+| Schema from a SQLite file or a `.sql` file | Done |
 | Schema from live Postgres, and from DDL in code | New |
-| Starting llama-server with a model | New |
+| Starting llama-server automatically | New; started by hand for now |
 | Testing suggestions on the database | New |
 | `sql()` and the lockfile | New |
-| LSP server | New |
+| Autocomplete | New |
 
-## Setup and first task
+## Setup
 
-The first task is to bring the existing code over and get its tests passing.
+**1. The package.** From `python/`:
 
-1. **Create `pyproject.toml`.** Name `text2sql`, Python 3.12, and `requests` as the only dependency. It's what makes this folder an installable package.
-2. **Copy the code.** From `text2sql-model/src/wrapper/` into `src/text2sql/`: `inputs.py`, `build.py`, `schema.py`, and `model.py`. Copy `tests/test_build.py` and `tests/test_model.py` into `tests/`. Leave `fim.py` behind, since it only makes training examples.
-3. **Fix the imports.** The files import each other flat (`from inputs import PromptInput`), and `tests/conftest.py` patches `sys.path` to make that work. Switch to package imports (`from text2sql.inputs import PromptInput`) and drop the patch.
-4. **Install and test.** From `python/`:
+```
+py -3.12 -m venv .venv
+.venv/Scripts/python.exe -m pip install -e . pytest
+.venv/Scripts/python.exe -m pytest
+```
 
-   ```
-   py -3.12 -m venv .venv
-   .venv/Scripts/python.exe -m pip install -e . pytest
-   .venv/Scripts/python.exe -m pytest
-   ```
+A venv is a private Python for this project. `-e` installs the package in place, so edits in `src/text2sql/` show up without reinstalling. The tests use a fake llama-server, so they need no model or GPU.
 
-   `-e` installs the package in place, so edits in `src/text2sql/` show up without reinstalling.
+**2. llama-server.** Install llama.cpp from its GitHub releases page: the CUDA build for an NVIDIA GPU (unzip it together with the matching `cudart` zip), or `winget install ggml.llamacpp` for the Vulkan build. Download a model from the Hugging Face links in the root `README.md`, then start it:
 
-The layout when it's done:
+```
+llama-server -m path/to/qwen_lora-Q8_0.gguf -ngl 99 -c 2048 --port 8080
+```
+
+`-ngl 99` puts every layer on the GPU, `-c 2048` matches the length the models were trained on, and port 8080 is where the code looks by default. A `CUDA0` line in the log means it found the GPU. Leave it running.
+
+**3. Try it.** In the venv's Python (`.venv/Scripts/python.exe`):
+
+```python
+from text2sql.config import load_model_config
+from text2sql.explain import explain
+
+qwen = load_model_config("qwen2.5-coder-3b-sql")
+schema = open("../examples/shop/schema.sql").read()
+explain("SELECT name FROM customers WHERE country = 'DE'", schema, "q.py", "postgres", qwen).text
+```
+
+Use `"cecil-400m-sql"` when llama-server is running the 400M. A config that doesn't match the loaded model gives garbage, because the two use different markers.
+
+The LSP server is `python -m text2sql.lsp --schema ... --dialect ...`. It talks over stdin and stdout, so it isn't useful to run by hand; the VS Code extension starts it (see `vscode/START_HERE.md`).
+
+## Layout
 
 ```
 python/
   pyproject.toml
-  src/text2sql/        users write "import text2sql"
-  tests/
+  src/text2sql/
+    inputs.py, build.py   the prompt: what goes in, and the exact text the model reads
+    config.py, models.json   each model's markers and context length
+    schema.py             SQLite schema in the compact format
+    model.py              calls to llama-server
+    explain.py            explain()
+    lsp.py                the LSP server
+  tests/                  fake_server.py stands in for llama-server
 ```
 
-The MVP and the prompt format are in `devlog.md` at the repo root.
+The MVP, the prompt format, and progress so far are in `devlog.md` at the repo root.
 
 Update this file as you build.
