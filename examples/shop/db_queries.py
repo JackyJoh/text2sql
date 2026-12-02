@@ -32,6 +32,36 @@ def low_stock(conn, threshold=15):
     ).fetchall()
 
 
+def orders_last_7_days(conn):
+    return conn.execute("""
+        SELECT o.id, c.name, o.status, o.created_at
+        FROM orders o
+        JOIN customers c ON c.id = o.customer_id
+        WHERE o.created_at >= now() - INTERVAL '7 days'
+        ORDER BY o.created_at DESC
+    """).fetchall()
+
+
+def orders_for_customer(conn, customer_id):
+    return conn.execute("""
+        SELECT o.id, o.status, SUM(oi.quantity * oi.unit_price) AS total
+        FROM orders o
+        JOIN order_items oi ON oi.order_id = o.id
+        WHERE o.customer_id = %s
+        GROUP BY o.id, o.status
+    """, (customer_id,)).fetchall()
+
+
+def repeat_customers(conn, min_orders=3):
+    return conn.execute("""
+        SELECT c.name, COUNT(o.id) AS orders
+        FROM customers c
+        JOIN orders o ON o.customer_id = c.id
+        GROUP BY c.name
+        HAVING COUNT(o.id) >= %s
+    """, (min_orders,)).fetchall()
+
+
 def never_ordered(conn):
     return conn.execute("""
         SELECT c.name, c.email
