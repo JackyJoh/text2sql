@@ -15,7 +15,7 @@ from pygls.lsp.client import LanguageClient
 from fake_server import FakeServer
 from text2sql.config import load_model_config
 from text2sql.explain import MAX_ANSWER_TOKENS
-from text2sql.lsp import EXPLAIN, Settings, file_name, handle_explain, load_schema
+from text2sql.lsp import EXPLAIN, EXPLAIN_PROGRESS, Settings, file_name, handle_explain, load_schema
 
 QWEN = load_model_config("qwen2.5-coder-3b-sql")
 SCHEMA = "CREATE TABLE t (\n  x integer\n);"
@@ -32,9 +32,9 @@ def settings(url):
     return Settings(schema_ddl=SCHEMA, dialect="sqlite", config=QWEN, url=url)
 
 
-def test_explain_returns_text(server):
+def test_explain_returns_text_and_stats(server):
     assert handle_explain(settings(server.url), "SELECT x FROM t", "C:\\app\\q.py") == \
-        {"text": "Returns x from t."}
+        {"text": "Returns x from t.", "tokens": 7, "tokPerSec": 50.0}
 
 
 def test_only_the_file_name_reaches_the_model(server):
@@ -112,3 +112,34 @@ def test_end_to_end_over_lsp(server, tmp_path):
     assert result.text == "Returns x from t."
     _, body = server.requests[1]
     assert body["n_predict"] == MAX_ANSWER_TOKENS
+
+
+def test_progress_notifications_over_lsp(server, tmp_path):
+    """With an id in the request, the server sends the text so far as it streams in."""
+    schema = tmp_path / "shop.sql"
+    schema.write_text(SCHEMA)
+    progress = []
+
+    async def session():
+        client = LanguageClient("test-client", "0")
+
+        @client.feature(EXPLAIN_PROGRESS)
+        def on_progress(params):
+            progress.append((params.id, params.text))
+
+        await client.start_io(sys.executable, "-m", "text2sql.lsp", "--schema", str(schema),
+                              "--dialect", "sqlite", "--url", server.url)
+        try:
+            await client.initialize_async(types.InitializeParams(capabilities=types.ClientCapabilities()))
+            client.initialized(types.InitializedParams())
+            result = await asyncio.wait_for(client.protocol.send_request_async(
+                EXPLAIN, {"sql": "SELECT x FROM t", "path": "q.py", "id": 7}), timeout=30)
+            await client.shutdown_async(None)
+            client.exit(None)
+            return result
+        finally:
+            await client.stop()
+
+    result = asyncio.run(session())
+    assert result.text == "Returns x from t."
+    assert progress == [(7, "Returns"), (7, "Returns x"), (7, "Returns x from"), (7, "Returns x from t.")]

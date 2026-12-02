@@ -21,7 +21,9 @@ def run(server, sql="SELECT name FROM customers WHERE country = 'DE'"):
 
 
 def test_returns_the_stripped_sentence(server):
-    assert run(server) == "Returns the names of customers in DE."
+    out = run(server)
+    assert out.text == "Returns the names of customers in DE."
+    assert (out.tokens, out.tok_per_sec) == (7, 50.0)   # passed through from llama-server
 
 
 def test_counts_tokens_then_completes(server):
@@ -65,6 +67,6 @@ def test_too_long_raises_before_generating():
 def test_exactly_at_the_limit_is_fine():
     s = FakeServer(reply="ok", n_tokens=QWEN.context - MAX_ANSWER_TOKENS)
     try:
-        assert run(s) == "ok"
+        assert run(s).text == "ok"
     finally:
         s.close()

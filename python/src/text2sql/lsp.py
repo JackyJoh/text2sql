@@ -6,7 +6,15 @@ only says what to do with each message.
 
 One custom request so far:
 
-    text2sql/explain   params {"sql": "...", "path": "..."}   ->   {"text": "..."}
+    text2sql/explain   params {"sql": "...", "path": "...", "id": 7}
+                       ->  {"text": "...", "tokens": 22, "tokPerSec": 55.1}
+
+While the model writes, the server also sends notifications (one-way messages, no reply)
+with the text so far, tagged with the request's "id" so the editor knows which one it's for:
+
+    text2sql/explainProgress   {"id": 7, "text": "Returns the names of"}
+
+"id" is optional; without it there are no progress notifications.
 
 Run (an editor extension does this for you):
 
@@ -19,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +43,7 @@ from text2sql.model import DEFAULT_URL
 from text2sql.schema import sqlite_tables
 
 EXPLAIN = "text2sql/explain"
+EXPLAIN_PROGRESS = "text2sql/explainProgress"
 
 
 @dataclass(frozen=True)
@@ -63,18 +73,20 @@ def file_name(path: str) -> str:
     return path.replace("\\", "/").rsplit("/", 1)[-1]
 
 
-def handle_explain(s: Settings, sql: str, path: str) -> dict:
-    """The work behind text2sql/explain. Failures become an LSP error whose message the
-    editor can show as is."""
+def handle_explain(s: Settings, sql: str, path: str,
+                   on_text: Callable[[str], None] | None = None) -> dict:
+    """The work behind text2sql/explain. on_text gets the text so far while the model writes.
+    Failures become an LSP error whose message the editor can show as is."""
     try:
-        text = explain(sql, s.schema_ddl, file_name(path), s.dialect, s.config, url=s.url)
+        out = explain(sql, s.schema_ddl, file_name(path), s.dialect, s.config, url=s.url,
+                      on_text=on_text)
     except PromptTooLong as e:
         raise request_failed(f"Query and schema are too long for the model: {e}")
     except requests.ConnectionError:
         raise request_failed(f"Can't reach the model server at {s.url}. Is llama-server running?")
     except requests.HTTPError as e:
         raise request_failed(f"The model server returned an error: {e}")
-    return {"text": text}
+    return {"text": out.text, "tokens": out.tokens, "tokPerSec": out.tok_per_sec}
 
 
 def request_failed(message: str) -> JsonRpcException:
@@ -87,8 +99,12 @@ def make_server(s: Settings) -> LanguageServer:
 
     @server.feature(EXPLAIN)
     @server.thread()      # run in a worker thread, so the server keeps answering while the model works
-    def on_explain(params):
-        return handle_explain(s, params.sql, params.path)
+    def on_explain(ls, params):   # a first parameter named "ls" gets the server from pygls
+        request_id = getattr(params, "id", None)
+        on_text = None
+        if request_id is not None:
+            on_text = lambda text: ls.protocol.notify(EXPLAIN_PROGRESS, {"id": request_id, "text": text})
+        return handle_explain(s, params.sql, params.path, on_text)
 
     return server
 

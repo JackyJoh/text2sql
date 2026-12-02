@@ -14,7 +14,10 @@ def server():
 
 
 def test_returns_the_generated_text(server):
-    assert call_model("-- top 5\n", url=server.url) == "SELECT 1;"
+    out = call_model("-- top 5\n", url=server.url)
+    assert out.text == "SELECT 1;"
+    assert out.tokens == 7
+    assert out.tok_per_sec == 50.0
 
 
 def test_posts_to_completion(server):
@@ -47,6 +50,25 @@ def test_server_error_raises():
             call_model("x", url=s.url)
     finally:
         s.close()
+
+
+def test_streaming_reports_text_so_far():
+    s = FakeServer(reply="Returns the names.")
+    try:
+        seen = []
+        out = call_model("x", url=s.url, on_text=seen.append)
+        assert seen == ["Returns", "Returns the", "Returns the names."]
+        assert (out.text, out.tokens, out.tok_per_sec) == ("Returns the names.", 7, 50.0)
+        _, body = s.requests[0]
+        assert body["stream"] is True
+    finally:
+        s.close()
+
+
+def test_no_callback_means_no_streaming(server):
+    call_model("x", url=server.url)
+    _, body = server.requests[0]
+    assert "stream" not in body
 
 
 def test_count_tokens():

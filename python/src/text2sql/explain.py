@@ -11,10 +11,13 @@ match what was measured: stop at the end of the comment line, at most 96 new tok
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
+
 from text2sql.build import build
 from text2sql.config import ModelConfig
 from text2sql.inputs import PromptInput
-from text2sql.model import DEFAULT_URL, call_model, count_tokens
+from text2sql.model import DEFAULT_URL, Completion, call_model, count_tokens
 
 MAX_ANSWER_TOKENS = 96   # eval's EXPLAIN_MAX_NEW; answers are usually 20-40 tokens
 
@@ -24,12 +27,13 @@ class PromptTooLong(ValueError):
 
 
 def explain(sql: str, schema_ddl: str, current_path: str, dialect: str, config: ModelConfig,
-            url: str = DEFAULT_URL) -> str:
-    """Return the model's description of sql.
+            url: str = DEFAULT_URL, on_text: Callable[[str], None] | None = None) -> Completion:
+    """Return the model's description of sql (.text), with its token count and speed.
 
     schema_ddl    the whole schema as compact CREATE TABLE text (all of it, for now)
     current_path  the file the query is in, e.g. "app/reports.py"; also used as the repo name
     dialect       "postgres" or "sqlite"
+    on_text       if given, called with the description so far as the model writes it
 
     Raises PromptTooLong if the prompt is longer than config.context - MAX_ANSWER_TOKENS.
     """
@@ -45,5 +49,7 @@ def explain(sql: str, schema_ddl: str, current_path: str, dialect: str, config: 
         raise PromptTooLong(f"prompt is {n} tokens; {config.name} allows {limit} "
                             f"({config.context} minus {MAX_ANSWER_TOKENS} for the answer)")
 
-    out = call_model(prompt, max_tokens=MAX_ANSWER_TOKENS, stop=["\n", t.file_sep], url=url)
-    return out.strip()
+    partial = (lambda text: on_text(text.strip())) if on_text else None
+    out = call_model(prompt, max_tokens=MAX_ANSWER_TOKENS, stop=["\n", t.file_sep], url=url,
+                     on_text=partial)
+    return replace(out, text=out.text.strip())
