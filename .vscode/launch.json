@@ -1,0 +1,20 @@
+// F5 from the repo root: build the VS Code extension in vscode/text2sql, then open a second
+// VS Code window with it loaded. Same as vscode/text2sql/.vscode/launch.json, pointed at that folder.
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Run Extension",
+			"type": "extensionHost",
+			"request": "launch",
+			"args": [
+				"--extensionDevelopmentPath=${workspaceFolder}/vscode/text2sql",
+				"--disable-extensions"   // load only ours; another installed extension crashed the test window
+			],
+			"outFiles": [
+				"${workspaceFolder}/vscode/text2sql/out/**/*.js"
+			],
+			"preLaunchTask": "extension: watch"
+		}
+	]
+}

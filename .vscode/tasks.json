@@ -1,0 +1,22 @@
+// Recompile the extension's TypeScript on every save (npm run watch, i.e. tsc --watch).
+// launch.json starts this before opening the extension window.
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "extension: watch",
+			"type": "npm",
+			"script": "watch",
+			"path": "vscode/text2sql",
+			"problemMatcher": "$tsc-watch",
+			"isBackground": true,
+			"presentation": {
+				"reveal": "never"
+			},
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			}
+		}
+	]
+}
