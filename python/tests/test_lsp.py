@@ -5,6 +5,7 @@ talks to it the way an editor would."""
 import asyncio
 import sqlite3
 import sys
+import requests
 from contextlib import closing
 
 import pytest
@@ -63,6 +64,12 @@ def test_no_model_server_is_a_readable_error():
     with pytest.raises(JsonRpcException, match="Is llama-server running"):
         handle_explain(settings("http://127.0.0.1:9"), "SELECT 1", "q.py")   # nothing listens on 9
 
+def test_timeout_is_a_readable_error(monkeypatch):
+    def hang(*args, **kwargs):
+        raise requests.Timeout()
+    monkeypatch.setattr("text2sql.lsp.explain", hang)
+    with pytest.raises(JsonRpcException, match="took too long"):
+        handle_explain(settings("http://unused"), "SELECT 1", "q.py")
 
 def test_schema_from_sql_file(tmp_path):
     f = tmp_path / "shop.sql"

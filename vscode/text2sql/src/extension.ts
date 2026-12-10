@@ -11,7 +11,7 @@ const REPO = path.resolve(__dirname, '..', '..', '..');
 const PYTHON = path.join(REPO, 'python', '.venv', 'Scripts', 'python.exe');
 const SCHEMA = path.join(REPO, 'examples', 'shop', 'schema.sql');
 const DIALECT = 'postgres';
-const MODEL = 'qwen2.5-coder-3b-sql';
+const MODEL = 'qwen2.5-coder-3b-sql'; // 'cecil-400m-sql';
 const MODEL_LABEL = 'Qwen 3B';
 
 // Must match EXPLAIN in python/src/text2sql/lsp.py. (The server can also stream progress, but

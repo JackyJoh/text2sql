@@ -86,6 +86,8 @@ def handle_explain(s: Settings, sql: str, path: str,
         raise request_failed(f"Can't reach the model server at {s.url}. Is llama-server running?")
     except requests.HTTPError as e:
         raise request_failed(f"The model server returned an error: {e}")
+    except requests.Timeout:
+        raise request_failed(f"The model server at {s.url} took too long to answer.")
     return {"text": out.text, "tokens": out.tokens, "tokPerSec": out.tok_per_sec}
 
 
@@ -118,6 +120,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--url", default=DEFAULT_URL, help="llama-server address")
     a = ap.parse_args(argv)
 
+    # starts once per session
     s = Settings(schema_ddl=load_schema(a.schema), dialect=a.dialect,
                  config=load_model_config(a.model, a.models_file), url=a.url)
     make_server(s).start_io()
