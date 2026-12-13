@@ -21,7 +21,7 @@ LSP (Language Server Protocol) is the standard way editors talk to language tool
 ## Undecided
 
 - **Install.** How the user gets the Python package, llama-server, and the model file. The current leaning is that the extension installs them.
-- **Settings.** Which settings the extension exposes and their defaults. For now, every path is hard-coded at the top of `src/extension.ts`.
+- **More settings.** A custom models file (`--models-file`), and picking up the Python extension's interpreter.
 
 ## What exists and what's new
 
@@ -30,7 +30,7 @@ LSP (Language Server Protocol) is the standard way editors talk to language tool
 | Extension skeleton | Done |
 | Starting and connecting to the Python LSP server | Done |
 | Right-click "Explain" and the hover box | Done |
-| Settings | New |
+| Settings | Done |
 | Showing gray autocomplete suggestions | New |
 | Spotting SQL inside Python and TypeScript strings | New; approach to be determined while building |
 
@@ -48,16 +48,30 @@ LSP (Language Server Protocol) is the standard way editors talk to language tool
 
 Things to know:
 
-- **Paths are hard-coded** at the top of `src/extension.ts`: the venv's Python, the example schema, the dialect, and the model. They assume this repo's layout and Windows. Change them there until settings exist.
+- **Settings.** F5 opens the test window on `examples/shop`, whose `.vscode/settings.json` points at the venv's Python and `schema.sql`. In your own project, set at least `text2sql.pythonPath` and `text2sql.schemaPath`.
+- **Restarts.** Changing any `text2sql.*` setting, or saving the schema file, restarts the Python server, because it reads the schema once at startup. The Output panel notes each restart. With no schema set, or a missing file, Explain shows the problem in the hover.
+- **The model label** in the hover comes from llama-server's `/props`. If it can't be reached, the `text2sql.model` name is shown instead.
 - **The second window loads no other extensions** (`--disable-extensions` in the root `.vscode/launch.json`). With all of them loaded, one of them crashed it.
 - **After an edit,** restart with Ctrl+Shift+F5. That also restarts the Python server, so Python edits load too.
 - **Logs:** in the second window, Output panel → **text2sql** shows the Python server's output.
+
+## Settings
+
+Paths can be absolute or relative to the workspace folder. A bare command like `python` is found on the PATH.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `text2sql.pythonPath` | `python` | Python with the `text2sql` package installed |
+| `text2sql.schemaPath` | none | The schema: a `.sql` file or a SQLite `.db` file |
+| `text2sql.dialect` | `postgres` | `postgres` or `sqlite` |
+| `text2sql.model` | `qwen2.5-coder-3b-sql` | A model name in `models.json`; must match what llama-server has loaded |
+| `text2sql.serverUrl` | `http://127.0.0.1:8080` | Where llama-server listens |
 
 ## Layout
 
 ```
 vscode/text2sql/
-  package.json        commands and the right-click menu entry
+  package.json        commands, the right-click menu entry, and the settings
   src/extension.ts    everything: starting the server, the request, the hover
   media/              the logo
   out/                compiled JavaScript (not committed)

@@ -26,6 +26,37 @@
         "title": "Copy"
       }
     ],
+    "configuration": {
+      "title": "text2sql",
+      "properties": {
+        "text2sql.pythonPath": {
+          "type": "string",
+          "default": "python",
+          "description": "Python that has the text2sql package installed. A command name, an absolute path, or a path relative to the workspace folder."
+        },
+        "text2sql.schemaPath": {
+          "type": "string",
+          "default": "",
+          "description": "Your database schema: a .sql file or a SQLite .db file. Absolute, or relative to the workspace folder."
+        },
+        "text2sql.dialect": {
+          "type": "string",
+          "enum": ["postgres", "sqlite"],
+          "default": "postgres",
+          "description": "The SQL dialect of the schema."
+        },
+        "text2sql.model": {
+          "type": "string",
+          "default": "qwen2.5-coder-3b-sql",
+          "description": "The model config name in models.json. Must match the model llama-server has loaded."
+        },
+        "text2sql.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8080",
+          "description": "Where llama-server is listening."
+        }
+      }
+    },
     "menus": {
       "editor/context": [
         {

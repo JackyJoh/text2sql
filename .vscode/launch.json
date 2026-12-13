@@ -8,6 +8,7 @@
 			"type": "extensionHost",
 			"request": "launch",
 			"args": [
+				"${workspaceFolder}/examples/shop",   // the test window opens this folder, with its own settings
 				"--extensionDevelopmentPath=${workspaceFolder}/vscode/text2sql",
 				"--disable-extensions"   // load only ours; another installed extension crashed the test window
 			],

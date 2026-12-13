@@ -111,17 +111,15 @@ The prompt code came over from `text2sql-model/src/wrapper/` into `python/src/te
 - **A hover box, not the comments API.** We tried an inline block under the query built on VS Code's comments API. It looked heavy (two header rows, and it pushed code down), and it opened VS Code's Comments panel by itself, which an extension can only stop by changing the user's settings. The hover is lighter.
 - **Hover tricks.** VS Code won't refresh a hover that's already open, so the extension closes it and reopens it to swap "Explaining…" for the answer (`editor.action.hideHover`, an internal command, not documented API). Opening it focused keeps it open when the mouse moves. Extensions can't set a hover's width, so the extension breaks lines itself at about 64 characters.
 - **Streaming is server-side only.** If a request includes an `id`, the server sends the text so far as `text2sql/explainProgress` notifications. The extension doesn't use them, because every hover refresh replays VS Code's fade-in. They're there for a webview later.
+- **Settings restart the server.** Changing a `text2sql.*` setting, or saving the schema file, restarts the Python server, since it reads the schema once at startup. The hover's model label comes from llama-server's `/props`, falling back to the `text2sql.model` setting.
 - **The test window loads no other extensions.** One of the installed extensions crashed it.
 
 ### Open
 
-- **Settings.** The Python path, schema, dialect, model, and llama-server URL are hard-coded in `vscode/text2sql/src/extension.ts`.
-- **The model label** in the hover is hard-coded too; it should come from llama-server's `/props`, which reports the loaded file.
 - **The logo** in the hover is drawn for dark themes.
 - **llama-server** is started by hand.
 
 ## Next up
 
-1. **Settings** for the extension, replacing the hard-coded values.
-2. **`sql("...")` and the lockfile.**
-3. **Autocomplete**, in the server and the extension.
+1. **`sql("...")` and the lockfile.**
+2. **Autocomplete**, in the server and the extension.

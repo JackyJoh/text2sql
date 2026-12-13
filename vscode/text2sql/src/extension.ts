@@ -2,44 +2,140 @@
 // All prompt and model work happens in Python; this file starts the server, sends it the
 // highlighted SQL, and shows the answer in a hover box at the cursor.
 
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { LanguageClient, ServerOptions } from 'vscode-languageclient/node';
-
-// Hard-coded until the settings step. __dirname is vscode/text2sql/out, so three levels up is the repo.
-const REPO = path.resolve(__dirname, '..', '..', '..');
-const PYTHON = path.join(REPO, 'python', '.venv', 'Scripts', 'python.exe');
-const SCHEMA = path.join(REPO, 'examples', 'shop', 'schema.sql');
-const DIALECT = 'postgres';
-const MODEL = 'qwen2.5-coder-3b-sql'; // 'cecil-400m-sql';
-const MODEL_LABEL = 'Qwen 3B';
 
 // Must match EXPLAIN in python/src/text2sql/lsp.py. (The server can also stream progress, but
 // a hover can't show it: every update re-runs VS Code's hover fade-in.)
 const EXPLAIN = 'text2sql/explain';
 
 let client: LanguageClient | undefined;
-let started: Promise<void> | undefined;
+let started: Promise<void> = Promise.resolve();   // the latest start; restarts queue behind it
+let problem: string | undefined;                  // why the server isn't running, shown in the hover
+let output: vscode.LogOutputChannel;
+let schemaWatcher: vscode.FileSystemWatcher | undefined;
 let hover: HoverExplanation | undefined;
 
 // Runs the first time a text2sql command is used.
 export function activate(context: vscode.ExtensionContext) {
-	// How to start the server: the client runs this command and talks to it over stdin/stdout.
-	const server: ServerOptions = {
-		command: PYTHON,
-		args: ['-m', 'text2sql.lsp', '--schema', SCHEMA, '--dialect', DIALECT, '--model', MODEL],
-	};
-	client = new LanguageClient('text2sql', 'text2sql', server, { outputChannelName: 'text2sql' });
+	// One channel for the whole session, so each restart doesn't add another "text2sql" entry.
+	output = vscode.window.createOutputChannel('text2sql', { log: true });
 	hover = new HoverExplanation(vscode.Uri.joinPath(context.extensionUri, 'media', 'mark.svg'));
-	started = client.start();   // the LSP handshake (initialize), in the background
+	started = beginServer();   // the LSP handshake (initialize), in the background
+	started.catch(() => { /* shown in the hover on the next Explain */ });
+	watchSchema();
 
 	context.subscriptions.push(
+		output,
 		hover,
+		{ dispose: () => schemaWatcher?.dispose() },
+		vscode.workspace.onDidChangeConfiguration((e) => {
+			if (e.affectsConfiguration('text2sql')) {
+				restartServer('settings changed');
+				watchSchema();   // schemaPath may have changed
+			}
+		}),
 		vscode.commands.registerCommand('text2sql.explainSelection', explainSelection),
 		// The hover's links. There is only ever one explanation open, so they take no argument.
 		vscode.commands.registerCommand('text2sql.insertComment', () => hover!.insertAsComment()),
 		vscode.commands.registerCommand('text2sql.copy', () => hover!.copy()),
 	);
+}
+
+interface Settings {
+	pythonPath: string;
+	schemaPath: string;   // '' if unset
+	dialect: string;
+	model: string;
+	serverUrl: string;
+}
+
+function readSettings(): Settings {
+	const config = vscode.workspace.getConfiguration('text2sql');
+	const get = (key: string) => (config.get<string>(key) ?? '').trim();
+	return {
+		pythonPath: resolvePath(get('pythonPath') || 'python', true),
+		schemaPath: resolvePath(get('schemaPath'), false),
+		dialect: get('dialect'),
+		model: get('model'),
+		serverUrl: get('serverUrl'),
+	};
+}
+
+// Absolute paths are used as-is; relative ones start from the first workspace folder.
+// A bare command like "python" is left alone (when isCommand) so the PATH finds it.
+function resolvePath(value: string, isCommand: boolean): string {
+	if (!value || path.isAbsolute(value)) { return value; }
+	if (isCommand && !value.includes('/') && !value.includes('\\')) { return value; }
+	const folder = vscode.workspace.workspaceFolders?.[0];
+	return folder ? path.resolve(folder.uri.fsPath, value) : value;
+}
+
+// Build a client from the current settings and start it. Rejects if the Python can't be run.
+// With no usable schema it doesn't start anything; it records why, for the hover.
+async function beginServer(): Promise<void> {
+	const s = readSettings();
+	problem = undefined;
+	if (!s.schemaPath) {
+		problem = 'No schema set: add text2sql.schemaPath in Settings.';
+		return;
+	}
+	if (!fs.existsSync(s.schemaPath)) {
+		problem = `Schema file not found: ${s.schemaPath}`;
+		return;
+	}
+	// How to start the server: the client runs this command and talks to it over stdin/stdout.
+	const server: ServerOptions = {
+		command: s.pythonPath,
+		args: ['-m', 'text2sql.lsp', '--schema', s.schemaPath, '--dialect', s.dialect, '--model', s.model, '--url', s.serverUrl],
+	};
+	client = new LanguageClient('text2sql', 'text2sql', server, { outputChannel: output });
+	await client.start();
+}
+
+// Stop the old server, then start a new one. Each restart waits for the one before it, so two
+// quick saves never run two servers at once.
+function restartServer(reason: string) {
+	const previous = started;
+	started = (async () => {
+		try { await previous; } catch { /* that start failed; there is nothing to stop */ }
+		const old = client;
+		client = undefined;
+		try { await old?.stop(); } catch { /* it never fully started */ }
+		output.info(`Restarting the server: ${reason}.`);
+		await beginServer();
+	})();
+	started.catch(() => { /* shown in the hover on the next Explain */ });
+}
+
+// Restart when the schema file changes (the server reads it once, at startup).
+function watchSchema() {
+	schemaWatcher?.dispose();
+	schemaWatcher = undefined;
+	const { schemaPath } = readSettings();
+	if (!schemaPath) { return; }
+	const folder = vscode.Uri.file(path.dirname(schemaPath));
+	schemaWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, path.basename(schemaPath)));
+	const restart = () => restartServer('schema changed');
+	schemaWatcher.onDidChange(restart);
+	schemaWatcher.onDidCreate(restart);
+	schemaWatcher.onDidDelete(restart);
+}
+
+// The name of the model llama-server has loaded, e.g. "qwen_lora-Q8_0". Never throws: if
+// llama-server doesn't answer, use the model name from the settings instead.
+async function modelLabel(s: Settings): Promise<string> {
+	try {
+		const res = await fetch(`${s.serverUrl.replace(/\/+$/, '')}/props`, { signal: AbortSignal.timeout(1500) });
+		const props = await res.json() as { model_path?: string };
+		// model_path is a file path like "..\models\qwen_lora-Q8_0.gguf"; keep just the name.
+		const name = (props.model_path ?? '').split(/[\\/]/).pop()!.replace(/\.gguf$/i, '');
+		return name || s.model;
+	} catch {
+		return s.model;
+	}
 }
 
 // The server's reply to text2sql/explain (see handle_explain in lsp.py).
@@ -68,16 +164,19 @@ async function explainSelection() {
 }
 
 // Ask the server to explain the editor's selection. Returns the sentence and the stats line,
-// e.g. "Qwen 3B · 0.4 s · 22 tok · 55 tok/s".
+// e.g. "qwen_lora-Q8_0 · 0.4 s · 22 tok · 55 tok/s".
 async function requestExplanation(editor: vscode.TextEditor): Promise<{ text: string; stats: string }> {
-	await started;
 	const t0 = performance.now();
-	const result = await client!.sendRequest<ExplainResult>(EXPLAIN, {
+	const settings = readSettings();
+	const label = modelLabel(settings);   // asked alongside the explain request
+	await started;   // throws if the server failed to start; that message reaches the hover
+	if (problem || !client) { throw new Error(problem ?? 'The server is not running.'); }
+	const result = await client.sendRequest<ExplainResult>(EXPLAIN, {
 		sql: editor.document.getText(editor.selection),
 		path: editor.document.uri.fsPath,
 	});
 	const seconds = (performance.now() - t0) / 1000;   // everything the user waited for
-	const stats = `${MODEL_LABEL} · ${seconds.toFixed(1)} s · ${result.tokens} tok · ${Math.round(result.tokPerSec)} tok/s`;
+	const stats = `${await label} · ${seconds.toFixed(1)} s · ${result.tokens} tok · ${Math.round(result.tokPerSec)} tok/s`;
 	return { text: result.text, stats };
 }
 
@@ -208,6 +307,7 @@ function narrow(text: string, width = HOVER_LINE_CHARS): string {
 }
 
 // Runs when VS Code shuts the extension down: stop the Python server with it.
-export function deactivate() {
-	return client?.stop();
+export async function deactivate() {
+	try { await started; } catch { /* nothing running */ }
+	try { await client?.stop(); } catch { /* it never fully started */ }
 }

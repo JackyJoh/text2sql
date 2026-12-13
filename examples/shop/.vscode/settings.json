@@ -1,0 +1,5 @@
+{
+	"text2sql.pythonPath": "../../python/.venv/Scripts/python.exe",
+	"text2sql.schemaPath": "schema.sql",
+	"text2sql.dialect": "postgres"
+}
