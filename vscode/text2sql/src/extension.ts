@@ -190,8 +190,9 @@ class HoverExplanation implements vscode.HoverProvider, vscode.Disposable {
 	private header: string;   // logo + "text2sql", the start of every hover
 
 	constructor(icon: vscode.Uri) {
-		// "|width=18,height=18" after an image's address is VS Code's way to size Markdown images.
-		this.header = `![](${icon.toString()}|width=18,height=18) **text2sql**`;
+		// An HTML <img> rather than Markdown, for align="middle": a Markdown image sits on the
+		// text baseline, so the logo stood higher than the text. Needs supportHtml on the body.
+		this.header = `<img src="${icon.toString()}" width="24" height="24" align="middle"> **text2sql**`;
 		this.subscriptions = [
 			vscode.languages.registerHoverProvider({ scheme: 'file' }, this),
 			// Forget the explanation once the user selects something else.
@@ -216,7 +217,9 @@ class HoverExplanation implements vscode.HoverProvider, vscode.Disposable {
 	// older request can't overwrite a newer one.
 	open(uri: vscode.Uri, selection: vscode.Range): number {
 		const id = this.nextId++;
-		this.current = { id, uri, selection, body: new vscode.MarkdownString(`${this.header} · _Explaining…_`) };
+		const body = new vscode.MarkdownString(`${this.header} · _Explaining…_`);
+		body.supportHtml = true;   // for the header's <img>
+		this.current = { id, uri, selection, body };
 		this.show();
 		return id;
 	}
@@ -227,6 +230,7 @@ class HoverExplanation implements vscode.HoverProvider, vscode.Disposable {
 			`${this.header} · _${escapeMarkdown(stats)}_\n\n${narrow(text)}\n\n` +
 			`${commandLink('Insert as comment', 'text2sql.insertComment')} · ${commandLink('Copy', 'text2sql.copy')}`);
 		body.isTrusted = { enabledCommands: ['text2sql.insertComment', 'text2sql.copy'] };
+		body.supportHtml = true;   // for the header's <img>
 		this.current = { ...this.current, body, text };
 		this.show();
 	}

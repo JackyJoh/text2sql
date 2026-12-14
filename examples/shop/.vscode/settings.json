@@ -1,5 +1,6 @@
 {
 	"text2sql.pythonPath": "../../python/.venv/Scripts/python.exe",
 	"text2sql.schemaPath": "schema.sql",
-	"text2sql.dialect": "postgres"
+	"text2sql.dialect": "postgres",
+	"text2sql.model": "cecil-400m-sql"
 }
