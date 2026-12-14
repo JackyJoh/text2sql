@@ -18,7 +18,8 @@ let output: vscode.LogOutputChannel;
 let schemaWatcher: vscode.FileSystemWatcher | undefined;
 let hover: HoverExplanation | undefined;
 
-// Runs the first time a text2sql command is used.
+// Runs the first time a text2sql command is used, or a Python, TypeScript or SQL file opens
+// (see activationEvents in package.json), so the lenses show up without a command first.
 export function activate(context: vscode.ExtensionContext) {
 	// One channel for the whole session, so each restart doesn't add another "text2sql" entry.
 	output = vscode.window.createOutputChannel('text2sql', { log: true });
@@ -38,6 +39,8 @@ export function activate(context: vscode.ExtensionContext) {
 			}
 		}),
 		vscode.commands.registerCommand('text2sql.explainSelection', explainSelection),
+		// The server's "Explain" lenses (above each SQL query) run this when clicked.
+		vscode.commands.registerCommand('text2sql.explainRange', explainRange),
 		// The hover's links. There is only ever one explanation open, so they take no argument.
 		vscode.commands.registerCommand('text2sql.insertComment', () => hover!.insertAsComment()),
 		vscode.commands.registerCommand('text2sql.copy', () => hover!.copy()),
@@ -91,7 +94,16 @@ async function beginServer(): Promise<void> {
 		command: s.pythonPath,
 		args: ['-m', 'text2sql.lsp', '--schema', s.schemaPath, '--dialect', s.dialect, '--model', s.model, '--url', s.serverUrl],
 	};
-	client = new LanguageClient('text2sql', 'text2sql', server, { outputChannel: output });
+	client = new LanguageClient('text2sql', 'text2sql', server, {
+		outputChannel: output,
+		// The files the client tells the server about (open, edit, close). The server needs
+		// their text to find the SQL in them for the "Explain" lenses.
+		documentSelector: [
+			{ scheme: 'file', language: 'python' },
+			{ scheme: 'file', language: 'typescript' },
+			{ scheme: 'file', language: 'sql' },
+		],
+	});
 	await client.start();
 }
 
@@ -161,6 +173,23 @@ async function explainSelection() {
 		// Server errors arrive with the readable message lsp.py wrote.
 		hover!.showError(id, e instanceof Error ? e.message : String(e));
 	}
+}
+
+// A position or range as LSP sends it: plain JSON, lines and characters counted from 0.
+interface LspPosition { line: number; character: number }
+interface LspRange { start: LspPosition; end: LspPosition }
+
+// Clicking an "Explain" lens: select the query the lens sits on, then explain it as if the
+// user had highlighted it. The server sends the arguments (see code_lenses in lsp.py).
+async function explainRange(uri: string, range: LspRange) {
+	const editor = await vscode.window.showTextDocument(vscode.Uri.parse(uri));
+	const start = new vscode.Position(range.start.line, range.start.character);
+	const end = new vscode.Position(range.end.line, range.end.character);
+	// Anchor at the end, cursor at the start: the hover opens at the cursor, so it shows by the
+	// query's first line.
+	editor.selection = new vscode.Selection(end, start);
+	editor.revealRange(editor.selection);
+	await explainSelection();
 }
 
 // Ask the server to explain the editor's selection. Returns the sentence and the stats line,

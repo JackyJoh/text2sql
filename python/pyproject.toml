@@ -7,7 +7,15 @@ name = "text2sql"
 version = "0.0.1"
 description = "Local-model SQL autocomplete, English to SQL, and SQL explanations."
 requires-python = ">=3.12"
-dependencies = ["requests", "pygls>=3,<4"]
+dependencies = [
+    "requests",
+    "pygls>=3,<4",
+    # SQL detection (detect.py): tree-sitter finds strings in code, sqloxide parses SQL
+    "tree-sitter>=0.25",
+    "tree-sitter-python>=0.23",
+    "tree-sitter-typescript>=0.23",
+    "sqloxide>=0.61",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -16,7 +16,8 @@ from pygls.lsp.client import LanguageClient
 from fake_server import FakeServer
 from text2sql.config import load_model_config
 from text2sql.explain import MAX_ANSWER_TOKENS
-from text2sql.lsp import EXPLAIN, EXPLAIN_PROGRESS, Settings, file_name, handle_explain, load_schema
+from text2sql.lsp import (EXPLAIN, EXPLAIN_PROGRESS, EXPLAIN_RANGE_COMMAND, Settings, code_lenses,
+                          file_name, handle_explain, load_schema)
 
 QWEN = load_model_config("qwen2.5-coder-3b-sql")
 SCHEMA = "CREATE TABLE t (\n  x integer\n);"
@@ -150,3 +151,48 @@ def test_progress_notifications_over_lsp(server, tmp_path):
     result = asyncio.run(session())
     assert result.text == "Returns x from t."
     assert progress == [(7, "Returns"), (7, "Returns x"), (7, "Returns x from"), (7, "Returns x from t.")]
+
+
+def test_code_lenses():
+    lenses = code_lenses("file:///q.py", 'a = "SELECT x FROM t"\nb = "hi"', "python")
+    assert len(lenses) == 1
+    lens = lenses[0]
+    assert (lens.range.start.line, lens.range.start.character) == (0, 5)
+    assert (lens.range.end.line, lens.range.end.character) == (0, 20)
+    assert lens.command.title == "$(database) Explain"
+    assert lens.command.command == EXPLAIN_RANGE_COMMAND
+    assert lens.command.arguments == ["file:///q.py", lens.range]
+
+
+def test_code_lenses_other_languages_get_none():
+    assert code_lenses("file:///q.rb", 'a = "SELECT x FROM t"', "ruby") == []
+    assert code_lenses("file:///q", 'a = "SELECT x FROM t"', None) == []
+
+
+def test_code_lens_over_lsp(server, tmp_path):
+    """Open a file the way an editor does, then ask for its lenses."""
+    schema = tmp_path / "shop.sql"
+    schema.write_text(SCHEMA)
+    uri = (tmp_path / "q.py").as_uri()
+
+    async def session():
+        client = LanguageClient("test-client", "0")
+        await client.start_io(sys.executable, "-m", "text2sql.lsp", "--schema", str(schema),
+                              "--dialect", "sqlite", "--url", server.url)
+        try:
+            await client.initialize_async(types.InitializeParams(capabilities=types.ClientCapabilities()))
+            client.initialized(types.InitializedParams())
+            client.text_document_did_open(types.DidOpenTextDocumentParams(text_document=types.TextDocumentItem(
+                uri=uri, language_id="python", version=1, text='q = "SELECT x FROM t"\n')))
+            lenses = await asyncio.wait_for(client.text_document_code_lens_async(
+                types.CodeLensParams(text_document=types.TextDocumentIdentifier(uri=uri))), timeout=30)
+            await client.shutdown_async(None)
+            client.exit(None)
+            return lenses
+        finally:
+            await client.stop()
+
+    lenses = asyncio.run(session())
+    assert len(lenses) == 1
+    assert (lenses[0].range.start.line, lenses[0].range.start.character) == (0, 5)
+    assert lenses[0].command.command == EXPLAIN_RANGE_COMMAND

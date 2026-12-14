@@ -16,6 +16,10 @@ with the text so far, tagged with the request's "id" so the editor knows which o
 
 "id" is optional; without it there are no progress notifications.
 
+The server also answers the standard CodeLens request (textDocument/codeLens): one "Explain"
+lens above every SQL query in a Python, TypeScript or SQL file (found by detect.py). Clicking
+it runs the editor's text2sql.explainRange command with the document's uri and the query's range.
+
 Run (an editor extension does this for you):
 
     python -m text2sql.lsp --schema shop.sql --dialect sqlite
@@ -38,12 +42,17 @@ from pygls.exceptions import JsonRpcException
 from pygls.lsp.server import LanguageServer
 
 from text2sql.config import SHIPPED, ModelConfig, load_model_config
+from text2sql.detect import find_sql
 from text2sql.explain import PromptTooLong, explain
 from text2sql.model import DEFAULT_URL
 from text2sql.schema import sqlite_tables
 
 EXPLAIN = "text2sql/explain"
 EXPLAIN_PROGRESS = "text2sql/explainProgress"
+EXPLAIN_RANGE_COMMAND = "text2sql.explainRange"   # registered by the extension, in extension.ts
+
+# The editor's language id for a file -> the language name find_sql takes. Others get no lenses.
+LENS_LANGUAGES = {"python": "python", "typescript": "typescript", "sql": "sql"}
 
 
 @dataclass(frozen=True)
@@ -96,6 +105,24 @@ def request_failed(message: str) -> JsonRpcException:
     return JsonRpcException(message=message, code=types.LSPErrorCodes.RequestFailed)
 
 
+def code_lenses(uri: str, text: str, language_id: str | None) -> list[types.CodeLens]:
+    """One "Explain" lens per SQL query in the file. The editor redraws lenses as you type, so
+    this runs on (nearly) every edit; find_sql is fast enough for that."""
+    language = LENS_LANGUAGES.get(language_id or "")
+    if language is None:
+        return []
+    lenses = []
+    for query in find_sql(text, language):
+        # find_sql's positions are already what LSP wants: 0-based lines, UTF-16 characters.
+        lens_range = types.Range(start=types.Position(line=query.start[0], character=query.start[1]),
+                                 end=types.Position(line=query.end[0], character=query.end[1]))
+        # $(database) is a VS Code built-in icon (a cylinder, like the logo); lenses can't show images.
+        command = types.Command(title="$(database) Explain", command=EXPLAIN_RANGE_COMMAND,
+                                arguments=[uri, lens_range])
+        lenses.append(types.CodeLens(range=lens_range, command=command))
+    return lenses
+
+
 def make_server(s: Settings) -> LanguageServer:
     server = LanguageServer("text2sql", "0.0.1")
 
@@ -107,6 +134,12 @@ def make_server(s: Settings) -> LanguageServer:
         if request_id is not None:
             on_text = lambda text: ls.protocol.notify(EXPLAIN_PROGRESS, {"id": request_id, "text": text})
         return handle_explain(s, params.sql, params.path, on_text)
+
+    @server.feature(types.TEXT_DOCUMENT_CODE_LENS)
+    def on_code_lens(ls, params: types.CodeLensParams):
+        # pygls keeps a copy of every open file, updated as the editor sends changes.
+        doc = ls.workspace.get_text_document(params.text_document.uri)
+        return code_lenses(doc.uri, doc.source, doc.language_id)
 
     return server
 
