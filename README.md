@@ -36,11 +36,11 @@ Base Qwen is the same 3B model before fine-tuning. Scores are accuracy on BIRD M
 
 Explain is the first feature, built as a VS Code extension.
 
-Highlight a SQL query, in a .sql file or inside a string in your code, then right-click and choose **text2sql: Explain**. A box appears with one sentence describing what the query does, with links to insert it as a comment above the query or copy it.
+An **Explain** link appears above every SQL query in your Python, TypeScript, and .sql files. Click it, and a box appears with one sentence describing what the query does, with links to insert it as a comment above the query or copy it. You can also highlight any query, right-click, and choose **text2sql: Explain**.
 
-Behind the scenes, the extension starts a small helper program on your machine. It turns your query and your schema into a prompt and asks the model, which runs locally through llama.cpp. Nothing is sent anywhere.
+Behind the scenes, the extension starts a small helper program on your machine. It finds the SQL in your files, turns a query and your schema into a prompt, and asks the model, which runs locally through llama.cpp. Nothing is sent anywhere.
 
-Install steps will come once the extension has its settings.
+Install steps will come once the extension is packaged.
 
 ## What you'll be able to do
 

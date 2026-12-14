@@ -87,13 +87,15 @@ The full design is in `text2sql-model/docs/wrapper_design.md`.
 
 ## Where it stands
 
-Explain works end to end in VS Code. Highlight a query, right-click, choose **text2sql: Explain**, and a hover box shows the sentence. Setup for each half is in `python/START_HERE.md` and `vscode/START_HERE.md`.
+Explain works end to end in VS Code. An **Explain** lens sits above every SQL query in Python, TypeScript, and .sql files; clicking it (or highlighting a query, right-clicking, and choosing **text2sql: Explain**) shows the sentence in a hover box. Setup for each half is in `python/START_HERE.md` and `vscode/START_HERE.md`.
 
 ```
 VS Code extension      vscode/text2sql, TypeScript
-  │  text2sql/explain {sql, path}, an LSP request over stdin/stdout
+  │  textDocument/codeLens: where are the queries? (standard LSP request)
+  │  text2sql/explain {sql, path}: explain this one (our own request)
   ▼
 LSP server             python -m text2sql.lsp, built on pygls
+  │  find_sql() (detect.py): find the queries in a file
   │  explain(): build the prompt, check its length
   ▼
 llama-server           POST /tokenize, then POST /completion
@@ -113,11 +115,21 @@ The prompt code came over from `text2sql-model/src/wrapper/` into `python/src/te
 - **Streaming is server-side only.** If a request includes an `id`, the server sends the text so far as `text2sql/explainProgress` notifications. The extension doesn't use them, because every hover refresh replays VS Code's fade-in. They're there for a webview later.
 - **Settings restart the server.** Changing a `text2sql.*` setting, or saving the schema file, restarts the Python server, since it reads the schema once at startup. The hover's model label comes from llama-server's `/props`, falling back to the `text2sql.model` setting.
 - **The test window loads no other extensions.** One of the installed extensions crashed it.
+- **Finding SQL in code (`detect.py`).** `find_sql(text, language)` returns each query with its exact position, in three steps:
+  1. **Find strings.** tree-sitter parses Python and TypeScript, and it copes with half-typed code. Interpolations (`{x}`, `${x}`, `.format()` fields) become placeholders. A .sql file is one big string.
+  2. **Split** each string into statements at `;`, skipping any inside quotes, comments, or `$$` bodies. Hand-written, because no library gives back positions for both Postgres and SQLite.
+  3. **Check** each piece is SQL. It must start with a SQL word (SELECT, INSERT, …), parse with sqloxide (a SQL parser written in Rust), and pass two guards against English: parsers happily read "Select an option" as `SELECT an AS option`, and "Delete from your cart" as `DELETE FROM your`.
+  
+  It lives in the server, not the extension, so autocomplete can reuse it and any LSP editor gets the lenses.
+- **Tests written blind.** Before `detect.py` existed, a separate agent wrote ~190 cases designed to break it, and the coder never saw them. They're now regression tests in `python/tests/detect_cases/`; the gaps we chose to leave are marked as expected failures.
+- **Lens clicks.** Clicking a lens selects the query with the cursor at its start, so the hover opens by its first line. Lenses can't show images, so the icon is VS Code's built-in database cylinder.
 
 ### Open
 
-- **The logo** in the hover is drawn for dark themes.
+- **The logo** in the hover is drawn for dark themes, and error hovers don't show it.
 - **llama-server** is started by hand.
+- **Detection gaps** we chose to leave: no lens on PRAGMA or VACUUM, and Postgres `BEGIN ATOMIC` function bodies get split.
+- **F5 sometimes fails once:** the test window opens and closes, and the second F5 works. Probably the previous window still closing; not confirmed.
 
 ## Next up
 

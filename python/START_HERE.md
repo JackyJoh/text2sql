@@ -39,6 +39,7 @@ Names in these sketches aren't final.
 | Model call (`call_model()`, `count_tokens()`), with optional streaming | Done |
 | `explain()`: one query in, one sentence out | Done |
 | LSP server with the `text2sql/explain` request | Done |
+| Finding SQL in Python, TypeScript, and .sql files (`find_sql()`), and an Explain lens above each query | Done |
 | Schema from a SQLite file or a `.sql` file | Done |
 | Schema from live Postgres, and from DDL in code | New |
 | Starting llama-server automatically | New; started by hand for now |
@@ -92,8 +93,10 @@ python/
     schema.py             SQLite schema in the compact format
     model.py              calls to llama-server
     explain.py            explain()
-    lsp.py                the LSP server
+    detect.py             find_sql(): where the SQL is in a file (tree-sitter, a splitter, sqloxide)
+    lsp.py                the LSP server: the explain request and the Explain lenses
   tests/                  fake_server.py stands in for llama-server
+    detect_cases/         ~190 cases for find_sql(), written before the code; see its README.md
 ```
 
 The MVP, the prompt format, and progress so far are in `devlog.md` at the repo root.

@@ -31,8 +31,8 @@ LSP (Language Server Protocol) is the standard way editors talk to language tool
 | Starting and connecting to the Python LSP server | Done |
 | Right-click "Explain" and the hover box | Done |
 | Settings | Done |
+| Spotting SQL inside Python and TypeScript strings, with an Explain lens above each query | Done; the finding happens in the Python server (`detect.py`) |
 | Showing gray autocomplete suggestions | New |
-| Spotting SQL inside Python and TypeScript strings | New; approach to be determined while building |
 
 ## Setup
 
@@ -44,12 +44,13 @@ LSP (Language Server Protocol) is the standard way editors talk to language tool
    npm install
    ```
 
-4. **Run it.** Open the **repo root** in VS Code and press F5. That compiles the TypeScript (and keeps recompiling on save), then opens a second VS Code window with the extension loaded. In that window, open `examples/shop/db_queries.py`, highlight a query, right-click, and choose **text2sql: Explain**.
+4. **Run it.** Open the **repo root** in VS Code and press F5. That compiles the TypeScript (and keeps recompiling on save), then opens a second VS Code window with the extension loaded. In that window, open `examples/shop/db_queries.py` and click **Explain** above a query (or highlight one, right-click, and choose **text2sql: Explain**).
 
 Things to know:
 
 - **Settings.** F5 opens the test window on `examples/shop`, whose `.vscode/settings.json` points at the venv's Python and `schema.sql`. In your own project, set at least `text2sql.pythonPath` and `text2sql.schemaPath`.
 - **Restarts.** Changing any `text2sql.*` setting, or saving the schema file, restarts the Python server, because it reads the schema once at startup. The Output panel notes each restart. With no schema set, or a missing file, Explain shows the problem in the hover.
+- **The lenses** come from the Python server, as the standard LSP CodeLens request, so there are none until a schema is set and the server is running. The extension only handles the click (`text2sql.explainRange`): it selects the query, then runs Explain.
 - **The model label** in the hover comes from llama-server's `/props`. If it can't be reached, the `text2sql.model` name is shown instead.
 - **The second window loads no other extensions** (`--disable-extensions` in the root `.vscode/launch.json`). With all of them loaded, one of them crashed it.
 - **After an edit,** restart with Ctrl+Shift+F5. That also restarts the Python server, so Python edits load too.
@@ -71,8 +72,8 @@ Paths can be absolute or relative to the workspace folder. A bare command like `
 
 ```
 vscode/text2sql/
-  package.json        commands, the right-click menu entry, and the settings
-  src/extension.ts    everything: starting the server, the request, the hover
+  package.json        commands, the right-click menu entry, the settings, and which files wake the extension
+  src/extension.ts    everything: starting the server, the request, the lens click, the hover
   media/              the logo
   out/                compiled JavaScript (not committed)
 ```
