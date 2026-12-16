@@ -11,40 +11,55 @@ match what was measured: stop at the end of the comment line, at most 96 new tok
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
+from functools import lru_cache
 
 from text2sql.build import build
 from text2sql.config import ModelConfig
 from text2sql.inputs import PromptInput
 from text2sql.model import DEFAULT_URL, Completion, call_model, count_tokens
+from text2sql.select_tables import PromptTooLong, Table, fit_tables, named_tables, rank_tables
 
 MAX_ANSWER_TOKENS = 96   # eval's EXPLAIN_MAX_NEW; answers are usually 20-40 tokens
 
 
-class PromptTooLong(ValueError):
-    """The prompt plus room for the answer doesn't fit in the model's context."""
+@lru_cache(maxsize=None)   # thread-safe; holds one number per table, so it needs no size limit
+def count_table_tokens(text: str, url: str) -> int:
+    """Tokens one table takes up in the prompt, with the line break after it."""
+    return count_tokens(text + "\n", url=url)
 
 
 def explain(sql: str, schema_ddl: str, current_path: str, dialect: str, config: ModelConfig,
-            url: str = DEFAULT_URL, on_text: Callable[[str], None] | None = None) -> Completion:
+            url: str = DEFAULT_URL, on_text: Callable[[str], None] | None = None,
+            tables: Sequence[Table] = ()) -> Completion:
     """Return the model's description of sql (.text), with its token count and speed.
 
-    schema_ddl    the whole schema as compact CREATE TABLE text (all of it, for now)
+    schema_ddl    the whole schema as compact CREATE TABLE text; used as it is if it fits
     current_path  the file the query is in, e.g. "app/reports.py"; also used as the repo name
     dialect       "postgres" or "sqlite"
     on_text       if given, called with the description so far as the model writes it
+    tables        read_tables(schema_ddl), to pick from if the whole schema doesn't fit
 
-    Raises PromptTooLong if the prompt is longer than config.context - MAX_ANSWER_TOKENS.
+    Raises PromptTooLong if the prompt is longer than config.context - MAX_ANSWER_TOKENS, even
+    with only the tables the query names.
     """
     t = config.tokens
     query = sql.strip().rstrip(";").rstrip()   # one ";" at the end, as in eval
-    p = PromptInput(repo_name=current_path, dialect=dialect, schema_ddl=schema_ddl,
-                    current_path=current_path, prefix="-- ", suffix=f"\n{query};\n")
-    prompt = build(p, t)
+
+    def prompt_with(schema: str) -> str:
+        p = PromptInput(repo_name=current_path, dialect=dialect, schema_ddl=schema,
+                        current_path=current_path, prefix="-- ", suffix=f"\n{query};\n")
+        return build(p, t)
 
     limit = config.context - MAX_ANSWER_TOKENS
+    prompt = prompt_with(schema_ddl)
     n = count_tokens(prompt, url=url)
+    if n > limit and tables:
+        prompt, n = fit_tables(rank_tables(tables, sql=query), named_tables(tables, query), limit,
+                               build_prompt=prompt_with,
+                               count_prompt=lambda text: count_tokens(text, url=url),
+                               count_table=lambda text: count_table_tokens(text, url))
     if n > limit:
         raise PromptTooLong(f"prompt is {n} tokens; {config.name} allows {limit} "
                             f"({config.context} minus {MAX_ANSWER_TOKENS} for the answer)")

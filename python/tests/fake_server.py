@@ -12,7 +12,8 @@ class FakeServer:
     """POST /completion answers {"content": reply, "timings": 7 tokens at 50 tok/s}.
     With "stream": true it answers like the real server streams: one "data: {...}" line per
     word of reply, then a last one with "stop": true and the timings.
-    POST /tokenize answers {"tokens": [...]}, a list n_tokens long.
+    POST /tokenize answers {"tokens": [...]}, a list n_tokens long. n_tokens can also be a
+    function from the text to a number, for tests where longer text must count as more.
     Records (path, JSON body) for every request in self.requests."""
 
     def __init__(self, reply="SELECT 1;", status=200, n_tokens=10):
@@ -27,7 +28,8 @@ class FakeServer:
                     self.stream()
                     return
                 if self.path == "/tokenize":
-                    answer = {"tokens": list(range(fake.n_tokens))}
+                    n = fake.n_tokens(body["content"]) if callable(fake.n_tokens) else fake.n_tokens
+                    answer = {"tokens": list(range(n))}
                 else:
                     answer = {"content": fake.reply, "stop_type": "eos", "timings": TIMINGS}
                 out = json.dumps(answer).encode()

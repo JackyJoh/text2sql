@@ -46,6 +46,7 @@ from text2sql.detect import find_sql
 from text2sql.explain import PromptTooLong, explain
 from text2sql.model import DEFAULT_URL
 from text2sql.schema import sqlite_tables
+from text2sql.select_tables import Table, read_tables
 
 EXPLAIN = "text2sql/explain"
 EXPLAIN_PROGRESS = "text2sql/explainProgress"
@@ -63,6 +64,7 @@ class Settings:
     dialect: str
     config: ModelConfig
     url: str
+    tables: tuple[Table, ...] = ()   # schema_ddl split into tables, for when it's too long to send whole
 
 
 def load_schema(path: str | Path) -> str:
@@ -88,7 +90,7 @@ def handle_explain(s: Settings, sql: str, path: str,
     Failures become an LSP error whose message the editor can show as is."""
     try:
         out = explain(sql, s.schema_ddl, file_name(path), s.dialect, s.config, url=s.url,
-                      on_text=on_text)
+                      on_text=on_text, tables=s.tables)
     except PromptTooLong as e:
         raise request_failed(f"Query and schema are too long for the model: {e}")
     except requests.ConnectionError:
@@ -154,8 +156,10 @@ def main(argv: list[str] | None = None) -> None:
     a = ap.parse_args(argv)
 
     # starts once per session
-    s = Settings(schema_ddl=load_schema(a.schema), dialect=a.dialect,
-                 config=load_model_config(a.model, a.models_file), url=a.url)
+    schema_ddl = load_schema(a.schema)
+    s = Settings(schema_ddl=schema_ddl, dialect=a.dialect,
+                 config=load_model_config(a.model, a.models_file), url=a.url,
+                 tables=read_tables(schema_ddl))
     make_server(s).start_io()
 
 
