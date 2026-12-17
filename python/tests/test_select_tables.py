@@ -10,8 +10,8 @@ from text2sql.config import load_model_config
 from text2sql.explain import MAX_ANSWER_TOKENS, PromptTooLong, count_table_tokens, explain
 from text2sql.inputs import PromptInput
 from text2sql.lsp import Settings, handle_explain
-from text2sql.select_tables import (MAX_MISSES, fill, fit_tables, named_tables, rank_tables,
-                                    read_tables, schema_text, split_words)
+from text2sql.select_tables import (MAX_MISSES, embedding_text, fill, fit_tables, named_tables,
+                                    neighbors, rank_tables, read_tables, schema_text, split_words)
 
 QWEN = load_model_config("qwen2.5-coder-3b-sql")
 LIMIT = QWEN.context - MAX_ANSWER_TOKENS
@@ -80,8 +80,40 @@ def test_other_statements_are_left_out():
         CREATE INDEX i ON a (id);
         COMMENT ON TABLE a IS 'CREATE TABLE b';
         INSERT INTO a VALUES (1, 'it''s');
-        CREATE VIEW v AS SELECT * FROM a;""")
+        CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ SELECT 1; $$ LANGUAGE sql;
+        DROP VIEW v;""")
     assert names(tables) == ["a"]
+
+
+@pytest.mark.parametrize("header, schema, name, columns", [
+    ("CREATE VIEW paid", "", "paid", ()),
+    ("create or replace view Paid", "", "paid", ()),
+    ("CREATE TEMP VIEW paid", "", "paid", ()),
+    ("CREATE OR REPLACE TEMPORARY VIEW paid", "", "paid", ()),
+    ("CREATE RECURSIVE VIEW paid (a, b)", "", "paid", ("a", "b")),
+    ("CREATE MATERIALIZED VIEW IF NOT EXISTS paid", "", "paid", ()),
+    ('CREATE VIEW "sales"."Paid Orders" ("A", b)', "sales", "paid orders", ("a", "b")),
+    ("CREATE VIEW sales.paid WITH (security_barrier)", "sales", "paid", ()),
+])
+def test_views(header, schema, name, columns):
+    ddl = f"{header} AS\n  SELECT id, total FROM orders  -- no refunds\n  WHERE total > 0;"
+    [v] = read_tables(ddl)
+    assert (v.schema, v.name, v.columns, v.text) == (schema, name, columns, ddl)
+
+
+def test_view_words():
+    """Names, comments and strings; no keywords, functions or one-letter aliases."""
+    [v] = read_tables("CREATE VIEW big_spenders (who) AS SELECT c.email, sum(o.total) AS revenue "
+                      "FROM customers c LEFT JOIN orders o USING (customer_id) /* lifetime */ "
+                      "WHERE o.status IN ('paid') GROUP BY c.email;")
+    assert set(v.words) == {"big", "spender", "who", "lifetime", "email", "total", "revenue",
+                            "customer", "order", "id", "statu", "paid"}
+
+
+def test_embedding_text():
+    v, w = read_tables("CREATE VIEW v AS SELECT 1; CREATE VIEW w (a, b) AS SELECT 1, 2;")
+    assert embedding_text(v) == "v\nCREATE VIEW v AS SELECT 1;"
+    assert embedding_text(w) == "w: a, b\nCREATE VIEW w (a, b) AS SELECT 1, 2;"
 
 
 def test_constraints_are_not_columns():
@@ -130,7 +162,10 @@ ALTER TABLE ONLY public.a
 
 
 @pytest.mark.parametrize("ddl", ["", "not sql at all", "CREATE TABLE", "ALTER TABLE", "CREATE",
-                                 "CREATE TABLE a (", "CREATE TABLE a (x int REFERENCES"])
+                                 "CREATE TABLE a (", "CREATE TABLE a (x int REFERENCES",
+                                 "CREATE VIEW", "CREATE OR REPLACE", "CREATE VIEW v", "CREATE VIEW v (a,",
+                                 "CREATE VIEW v AS", "CREATE VIEW v AS SELECT * FROM",
+                                 "CREATE VIEW v AS SELECT 'oops FROM v;", "ALTER VIEW v"])
 def test_broken_schema_does_not_raise(ddl):
     read_tables(ddl)
 
@@ -208,6 +243,13 @@ def test_autocomplete_order():
     assert ranked[:3] == ["customers", "orders", "logins"]
 
 
+def test_autocomplete_order_by_meaning():
+    """Nothing is named yet, and no table has the words of the code around the SQL."""
+    ranked = names(rank_tables(read_tables(SHOP), sql="SELECT ", text="def monthly_revenue():",
+                               embedder=FakeEmbedder("total")))
+    assert ranked[0] == "orders"
+
+
 def test_explore_order_by_words():
     """Nothing is named, so the best match comes first and then its neighbors."""
     ranked = names(rank_tables(read_tables(SHOP), text="why were refunds given?"))
@@ -231,6 +273,42 @@ def test_circular_foreign_keys():
                             CREATE TABLE b (id int, a_id int REFERENCES a(id));
                             CREATE TABLE c (id int);""")
     assert names(rank_tables(tables, sql="SELECT * FROM a")) == ["a", "b", "c"]
+
+
+PAID = "CREATE VIEW paid AS SELECT o.id, c.country FROM orders o JOIN customers c ON c.id = o.customer_id;"
+
+
+@pytest.mark.parametrize("schema", [SHOP + PAID, PAID + SHOP])   # a view may come before its tables
+def test_view_then_its_tables(schema):
+    tables = read_tables(schema)
+    assert names(named_tables(tables, "SELECT * FROM paid")) == ["paid"]
+    ranked = names(rank_tables(tables, sql="SELECT * FROM paid"))
+    assert ranked[0] == "paid"
+    assert set(ranked[1:3]) == {"orders", "customers"}
+
+
+def test_table_does_not_bring_in_its_views():
+    tables = read_tables(SHOP + PAID)
+    [orders] = named_tables(tables, "SELECT * FROM orders")
+    assert neighbors(tables, [orders]) == {tables[0], tables[3]}   # customers and refunds, not paid
+
+
+def test_view_on_a_view():
+    """One step only: the view it reads from, not that view's tables."""
+    tables = read_tables(SHOP + PAID + "CREATE VIEW german AS SELECT * FROM paid;")
+    [german] = named_tables(tables, "SELECT * FROM german")
+    assert names(neighbors(tables, [german])) == ["paid"]
+
+
+def test_view_does_not_link_to_itself():
+    v, orders = read_tables("CREATE RECURSIVE VIEW v (n) AS SELECT id FROM orders UNION SELECT n FROM v;"
+                            "CREATE TABLE orders (id int);")
+    assert v.reads_from == (orders.position,)
+
+
+def test_explore_finds_a_view_by_its_output_names():
+    tables = read_tables(SHOP + "CREATE VIEW monthly AS SELECT sum(total) AS revenue FROM orders;")
+    assert names(rank_tables(tables, text="what was our revenue?"))[:2] == ["monthly", "orders"]
 
 
 def test_no_tables():
@@ -315,6 +393,16 @@ def test_big_schema_keeps_the_needed_tables(server):
     picked = [int(i) for i in re.findall(r"CREATE TABLE t(\d+) ", prompt)]
     assert {19, 20, 21, 149, 150, 151} <= set(picked)
     assert picked == sorted(set(picked))   # schema order, no repeats
+
+
+def test_big_schema_keeps_the_view_and_its_tables(server):
+    view = "CREATE VIEW v AS SELECT a.name FROM t150 a JOIN t20 b ON b.id = a.parent_id;"
+    schema = big_schema() + "\n" + view
+    run(server, "SELECT * FROM v", schema)
+    prompt = sent_prompt(server)
+    assert count(prompt) <= LIMIT
+    assert view in prompt
+    assert "CREATE TABLE t150 (" in prompt and "CREATE TABLE t20 (" in prompt
 
 
 def test_tables_are_counted_once(server):

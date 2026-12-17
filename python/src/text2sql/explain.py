@@ -35,7 +35,7 @@ def explain(sql: str, schema_ddl: str, current_path: str, dialect: str, config: 
             tables: Sequence[Table] = ()) -> Completion:
     """Return the model's description of sql (.text), with its token count and speed.
 
-    schema_ddl    the whole schema as compact CREATE TABLE text; used as it is if it fits
+    schema_ddl    the whole schema as CREATE TABLE and CREATE VIEW text; used as it is if it fits
     current_path  the file the query is in, e.g. "app/reports.py"; also used as the repo name
     dialect       "postgres" or "sqlite"
     on_text       if given, called with the description so far as the model writes it

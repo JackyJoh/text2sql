@@ -45,7 +45,7 @@ from text2sql.config import SHIPPED, ModelConfig, load_model_config
 from text2sql.detect import find_sql
 from text2sql.explain import PromptTooLong, explain
 from text2sql.model import DEFAULT_URL
-from text2sql.schema import sqlite_tables
+from text2sql.schema import sqlite_tables, sqlite_views
 from text2sql.select_tables import Table, read_tables
 
 EXPLAIN = "text2sql/explain"
@@ -64,18 +64,18 @@ class Settings:
     dialect: str
     config: ModelConfig
     url: str
-    tables: tuple[Table, ...] = ()   # schema_ddl split into tables, for when it's too long to send whole
+    tables: tuple[Table, ...] = ()   # schema_ddl split into tables and views, for when it's too long to send whole
 
 
 def load_schema(path: str | Path) -> str:
-    """Schema text from a .sql file (used as-is) or a SQLite .db file (rendered compactly,
-    with example values)."""
+    """Schema text from a .sql file (used as-is) or a SQLite .db file (tables rendered compactly,
+    with example values, then the views as written)."""
     path = Path(path)
     if path.suffix == ".sql":
         return path.read_text(encoding="utf-8").strip()
     if path.suffix in (".db", ".sqlite", ".sqlite3"):
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con:   # read-only
-            return "\n".join(sqlite_tables(con, values=True).values())
+            return "\n".join([*sqlite_tables(con, values=True).values(), *sqlite_views(con)])
     raise ValueError(f"schema must be a .sql or SQLite .db file, got {path.name}")
 
 

@@ -18,6 +18,7 @@ from text2sql.config import load_model_config
 from text2sql.explain import MAX_ANSWER_TOKENS
 from text2sql.lsp import (EXPLAIN, EXPLAIN_PROGRESS, EXPLAIN_RANGE_COMMAND, Settings, code_lenses,
                           file_name, handle_explain, load_schema)
+from text2sql.select_tables import read_tables
 
 QWEN = load_model_config("qwen2.5-coder-3b-sql")
 SCHEMA = "CREATE TABLE t (\n  x integer\n);"
@@ -89,6 +90,23 @@ def test_schema_from_sqlite_file(tmp_path):
         "  id integer PRIMARY KEY,\n"
         "  country text  -- e.g. 'DE', 'US'\n"
         ");")
+
+
+def test_views_from_sqlite_file(tmp_path):
+    """After the tables, as written, and each still ends where it should."""
+    f = tmp_path / "shop.db"
+    with closing(sqlite3.connect(f)) as con:
+        con.executescript("CREATE TABLE a (x integer);\n"
+                          "CREATE VIEW v AS\n  SELECT x FROM a  -- all of them\n;\n"
+                          "CREATE VIEW w AS SELECT x AS y FROM v;\n"
+                          "CREATE TABLE b (x integer);")
+    schema = load_schema(f)
+    assert schema == (
+        "CREATE TABLE a (\n  x integer\n);\n"
+        "CREATE TABLE b (\n  x integer\n);\n"
+        "CREATE VIEW v AS\n  SELECT x FROM a  -- all of them\n;\n"
+        "CREATE VIEW w AS SELECT x AS y FROM v;")
+    assert [t.name for t in read_tables(schema)] == ["a", "b", "v", "w"]
 
 
 def test_schema_other_file_type(tmp_path):

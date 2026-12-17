@@ -119,6 +119,17 @@ def sqlite_tables(con: sqlite3.Connection, values: bool) -> dict[str, str]:
     return {t.lower(): sqlite_table(con, t, values) for t in table_names(con)}
 
 
+def sqlite_views(con: sqlite3.Connection) -> list[str]:
+    """Each view's CREATE VIEW as its author wrote it, in creation order. Not in text2sql-model."""
+    rows = con.execute("SELECT sql FROM sqlite_master WHERE type='view' ORDER BY rowid").fetchall()
+    views = []
+    for (sql,) in rows:
+        # SQLite keeps a comment at the end, and a ";" on the same line would be part of it.
+        ends_in_comment = "--" in sql.rsplit("\n", 1)[-1]
+        views.append(sql + ("\n;" if ends_in_comment else ";"))
+    return views
+
+
 # --- Postgres ----------------------------------------------------------------
 
 _IDENT = r'"(?:[^"]|"")*"|[a-z_][a-z0-9_]*'

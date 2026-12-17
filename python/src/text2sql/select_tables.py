@@ -7,13 +7,20 @@ one ranking, and the prompt is filled from the top:
                                 2. customers, order_items   one foreign key away
                                 3. everything else, by how well its words match
 
-Explore has a question and no SQL, so its best matches stand in for step 1.
+When no table is named yet (an Explore question, or autocomplete at "SELECT "), the best matches
+stand in for step 1. Those two also match by meaning, with an embedder. Explain doesn't need to:
+a finished query names its tables.
+
+Views count as tables here. The tables a view reads from come right after it in step 2, but not
+the other way around: naming orders doesn't bring in every view built on orders.
 
 How a feature uses this file:
 
     tables = read_tables(ddl)                       # once, at startup
     required = named_tables(tables, sql)            # these must fit
-    ranked = rank_tables(tables, sql=sql)           # Explore: text=question, embedder=Embedder()
+    ranked = rank_tables(tables, sql=sql)                                     # Explain
+    ranked = rank_tables(tables, sql=sql, text=nearby_code, embedder=e)       # autocomplete
+    ranked = rank_tables(tables, text=question, embedder=e)                   # Explore
     prompt, n = fit_tables(ranked, required, ...)   # the finished prompt and its token count
 
 Nothing here knows about LSP or VS Code.
@@ -62,14 +69,15 @@ Name = tuple[str, str]   # (schema, table), lower case; schema is "" when it isn
 
 @dataclass(frozen=True)
 class Table:
-    """One CREATE TABLE. Names are lower case and without quotes; text is as written."""
+    """One CREATE TABLE or CREATE VIEW. Names are lower case and without quotes; text is as written."""
     position: int                 # 0 for the first table in the schema, 1 for the next, ...
     schema: str                   # "sales" in sales.orders, "" if not written
     name: str
-    columns: tuple[str, ...]
+    columns: tuple[str, ...]      # for a view: only the ones listed before AS, so often empty
     words: tuple[str, ...]        # words of the names and comments, for word matching
     text: str                     # what goes in the prompt
     references: tuple[Name, ...]  # tables its foreign keys point to
+    reads_from: tuple[int, ...] = ()   # views only: positions of the tables and views in its SELECT
 
 
 # ---------------------------------------------------------------------------------------------
@@ -157,13 +165,21 @@ def as_table_name(parts: list[str]) -> Name:
 COPY_DATA = re.compile(r"^COPY [^;]* FROM stdin[^;]*;\n.*?^\\\.$", re.MULTILINE | re.DOTALL)
 
 CREATE_OR_ALTER = re.compile(r"(CREATE|ALTER)\b", re.IGNORECASE)
-CREATE_KINDS = {"TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL"}   # CREATE <kind> TABLE
+# Words that can come between CREATE and TABLE or VIEW.
+CREATE_KINDS = {"TEMP", "TEMPORARY", "UNLOGGED", "GLOBAL", "LOCAL",
+                "OR", "REPLACE", "RECURSIVE", "MATERIALIZED"}
 # Lines in a CREATE TABLE that start with one of these are rules, not columns.
 CONSTRAINT_WORDS = {"PRIMARY", "FOREIGN", "UNIQUE", "CHECK", "CONSTRAINT", "EXCLUDE", "LIKE"}
+# Keywords in a view's SELECT that _RESERVED doesn't have. Many are everyday English, so "who left
+# in May?" would match every view with a LEFT JOIN. My pick, not a complete list.
+SELECT_KEYWORDS = {"all", "asc", "between", "case", "cross", "desc", "distinct", "else", "end",
+                   "except", "exists", "false", "full", "having", "in", "inner", "intersect",
+                   "interval", "is", "left", "like", "offset", "outer", "over", "partition",
+                   "recursive", "right", "then", "true", "union", "using", "when", "with"}
 
 
 def read_tables(ddl: str) -> tuple[Table, ...]:
-    """The tables in a schema, in order. Every other statement is left out, except this one:
+    """The tables and views in a schema, in order. Every other statement is left out, except this one:
 
         ALTER TABLE orders ADD FOREIGN KEY (customer_id) REFERENCES customers(id);
 
@@ -173,6 +189,7 @@ def read_tables(ddl: str) -> tuple[Table, ...]:
     ddl = COPY_DATA.sub("", ddl)
     tables: list[Table] = []
     alters: list[tuple[Name, str, tuple[Name, ...]]] = []   # (table, statement, references)
+    selects: dict[int, list[Token]] = {}                    # {a view's position: its SELECT}
     for start, end in split_statements(ddl):
         if not CREATE_OR_ALTER.match(ddl, start):
             continue   # don't tokenize a long INSERT for nothing
@@ -182,7 +199,8 @@ def read_tables(ddl: str) -> tuple[Table, ...]:
         comments = [t[1] for t in all_tokens if t[0] == "comment"]
 
         i = skip(tokens, 1, CREATE_KINDS)
-        if keyword(tokens, i) != "TABLE":
+        kind = keyword(tokens, i)
+        if kind not in ("TABLE", "VIEW"):
             continue
         i = skip(tokens, i + 1, {"IF", "NOT", "EXISTS", "ONLY"})
         parts, i = read_name(tokens, i)
@@ -194,7 +212,10 @@ def read_tables(ddl: str) -> tuple[Table, ...]:
         if keyword(tokens, 0) == "CREATE":
             columns = read_columns(tokens, i)
             name_as_written = tokens[i - 1][1]   # still "OrderItems", which splits into two words
-            words = split_words(" ".join([name_as_written, *columns, *comments]))
+            select = read_select(tokens, i) if kind == "VIEW" else []
+            if select:
+                selects[len(tables)] = select
+            words = split_words(" ".join([name_as_written, *columns, *comments, *select_names(select)]))
             tables.append(Table(position=len(tables), schema=schema, name=name,
                                 columns=tuple(c.lower() for c in columns), words=tuple(words),
                                 text=text + ";", references=references))
@@ -206,7 +227,31 @@ def read_tables(ddl: str) -> tuple[Table, ...]:
         for found in find(by_name, owner):
             t = tables[found.position]       # found is out of date if this is its second ALTER
             tables[t.position] = replace(t, text=f"{t.text}\n{text}", references=t.references + references)
+    for position, select in selects.items():   # also last: a view can come before its tables
+        reads_from = tuple(t.position for t in tables_in_tokens(tables, select) if t.position != position)
+        tables[position] = replace(tables[position], reads_from=reads_from)
     return tuple(tables)
+
+
+def read_select(tokens: list[Token], i: int) -> list[Token]:
+    """A view's SELECT: everything after the first AS from i on. Empty if there's no AS yet."""
+    while i < len(tokens) and keyword(tokens, i) != "AS":
+        i += 1
+    return tokens[i + 1:]
+
+
+def select_names(select: list[Token]) -> list[str]:
+    """The names and strings in a view's SELECT, for word matching. Leaves out keywords, functions
+    (a word before a "("), and single letters, which are nearly always aliases: orders o."""
+    found = []
+    for i, (kind, text) in enumerate(select):
+        if kind == "symbol" or len(text) == 1:
+            continue
+        is_keyword = text.lower() in _RESERVED | SELECT_KEYWORDS or keyword(select, i + 1) == "("
+        if kind == "word" and is_keyword:
+            continue
+        found.append(text)
+    return found
 
 
 def read_references(tokens: list[Token]) -> tuple[Name, ...]:
@@ -276,9 +321,13 @@ def named_tables(tables: Sequence[Table], sql: str) -> list[Table]:
 
     Better one table too many than one too few, so a column with the same name as a table does
     count: with a table called date, SELECT date FROM orders gives both."""
+    return tables_in_tokens(tables, [t for t in read_tokens(sql) if t[0] != "comment"])
+
+
+def tables_in_tokens(tables: Sequence[Table], tokens: list[Token]) -> list[Table]:
+    """named_tables, for SQL that's already cut into tokens, without comments."""
     by_name = group_by_name(tables)
     schemas = DEFAULT_SCHEMAS | {t.schema for t in tables if t.schema}
-    tokens = [t for t in read_tokens(sql) if t[0] != "comment"]
     found: set[Table] = set()
     i = 0
     while i < len(tokens):
@@ -328,7 +377,7 @@ def rank_tables(tables: Sequence[Table], sql: str = "", text: str = "",
 
     sql       the query, or the half-typed SQL before the cursor
     text      Explore: the question. Autocomplete: the code around the SQL
-    embedder  Explore only: also match text by meaning, not just by words
+    embedder  Explore and autocomplete: also match text by meaning, not just by words
     """
     rankings = [rank_by_words(tables, sql_words(sql) + split_words(text))]
     if embedder is not None and text:
@@ -346,10 +395,12 @@ def rank_tables(tables: Sequence[Table], sql: str = "", text: str = "",
 
 
 def neighbors(tables: Sequence[Table], start: list[Table]) -> set[Table]:
-    """Tables one foreign key away from start, in either direction. start itself is left out,
-    so a table that references itself, or two that reference each other, don't come up twice."""
+    """Tables one foreign key away from start, in either direction, and the tables that the views
+    in start read from. start itself is left out, so a table that references itself, or two that
+    reference each other, don't come up twice."""
     by_name = group_by_name(tables)
-    found: set[Table] = set()
+    read_by_views = {position for t in start for position in t.reads_from}
+    found = {t for t in tables if t.position in read_by_views}
     for t in tables:
         for reference in t.references:
             for target in find(by_name, reference):
@@ -421,8 +472,10 @@ def rank_by_meaning(tables: Sequence[Table], question: str, embedder: SupportsSi
 
 
 def embedding_text(t: Table) -> str:
-    """Names first: the embedder only reads the first 512 tokens, and they matter most."""
-    return f"{t.name}: {', '.join(t.columns)}\n{t.text}"
+    """Names first: the embedder only reads the first 512 tokens, and they matter most. Most views
+    don't list their columns, so then it's only the name."""
+    names = f"{t.name}: {', '.join(t.columns)}" if t.columns else t.name
+    return f"{names}\n{t.text}"
 
 
 def merge_rankings(rankings: list[list[Table]]) -> Counter[int]:
