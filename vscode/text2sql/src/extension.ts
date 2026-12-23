@@ -355,6 +355,7 @@ class LlamaServer implements vscode.Disposable {
 	private needed = false;                            // until something needs the model, it's not loaded
 	private waiting: (() => void)[] = [];              // for it to finish loading
 	loading = false;
+	failed = false;                                    // it crashed or couldn't start, and hasn't been started again
 
 	constructor(private onChange: () => void) {
 		this.status.command = 'text2sql.toggle';
@@ -401,15 +402,17 @@ class LlamaServer implements vscode.Disposable {
 	private start(s: Settings, args: string[]) {
 		const child = spawn(s.pythonPath, args, { windowsHide: true, env: { ...process.env, ...s.pythonEnv } });
 		this.child = child;
+		this.failed = false;
 		this.setLoading(true, `loading ${s.model}`);
-		const ended = () => {
+		const ended = (failed: boolean) => {
 			if (this.child === child) {
 				this.child = undefined;
+				this.failed = failed;
 				this.setLoading(false);
 			}
 		};
-		child.on('error', (e) => { ended(); this.showProblem(`can't run ${s.pythonPath}: ${e.message}`); });
-		child.on('exit', ended);
+		child.on('error', (e) => { ended(true); this.showProblem(`can't run ${s.pythonPath}: ${e.message}`); });
+		child.on('exit', (code) => ended(code !== 0));
 		child.stderr.on('data', (data) => this.log.append(String(data)));
 		readline.createInterface({ input: child.stdout }).on('line', (line) => {
 			if (this.child !== child && this.child) { return; }   // from one we already replaced
@@ -592,7 +595,7 @@ async function explainRange(uri: string, range: LspRange) {
 async function requestExplanation(editor: vscode.TextEditor): Promise<{ text: string; stats: string }> {
 	const t0 = performance.now();
 	const settings = readSettings();
-	llama!.need();
+	llama!.need(llama!.failed);   // if it crashed, start it again
 	await llama!.loaded();
 	const label = modelLabel(settings);   // asked alongside the explain request
 	const result = await request<ModelResult>(EXPLAIN, {
