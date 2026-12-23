@@ -21,7 +21,7 @@ The extension isn't packaged yet, so for now you run it from this repo. You need
 
 4. **Open it.** Open the repo in VS Code and press F5. A second window opens on a small example shop, with the extension loaded.
 
-5. **Say where llama-server is.** In that window, open Settings, search for `text2sql.llamaServerPath`, and enter the path to `llama-server`. The extension then starts the model for you. The first time, it downloads it (3.1 GB for the recommended one).
+5. **Say where llama-server is.** In that window, open Settings, search for `text2sql.llamaServerPath`, and enter the path to `llama-server`. The extension then starts the model for you. The first time, it downloads it (3.3 GB for the recommended one).
 
 To use it on your own project, open that folder in the second window and set `text2sql.pythonPath` (the `python.exe` inside `.venv`) and `text2sql.schemaPath` (your schema).
 
@@ -89,12 +89,12 @@ Paths can be absolute or relative to the folder you have open.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `text2sql.pythonPath` | `python` | Python with the `text2sql` package installed |
+| `text2sql.pythonPath` | none | Your own Python, with the `text2sql` package installed. If empty, the one Setup installs is used |
 | `text2sql.schemaPath` | none | Your schema: a `.sql` file or a SQLite `.db` file |
 | `text2sql.dialect` | `postgres` | `postgres` or `sqlite`, for the queries in your code |
 | `text2sql.model` | `qwen2.5-coder-3b-sql` | The model |
 | `text2sql.modelsFile` | none | Your own models |
-| `text2sql.llamaServerPath` | none | The llama-server program. If empty, start it yourself |
+| `text2sql.llamaServerPath` | none | Your own llama-server program. If empty, the one Setup installs is used |
 | `text2sql.serverUrl` | `http://127.0.0.1:8080` | Where llama-server listens |
 
 ## Working on the extension

@@ -8,6 +8,7 @@
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as vscode from 'vscode';
+import { SetupMessage, SetupPage } from './setup';
 
 export const EXPLORE_VIEW = 'text2sql.explore';   // these two ids are also in package.json
 const EXPLORE_TAB = 'text2sql.exploreTab';
@@ -54,6 +55,8 @@ export interface Backend {
 	useDatabase(id: string): void;      // also reconnects, if it's the current one
 	connectPostgres(): void;            // asks for the address
 	forgetPostgres(id: string): void;
+	setup(message: SetupMessage): void;   // a click on the setup page
+	needsDownload(model: string): boolean;
 }
 
 // What the menu at the top of the page offers.
@@ -79,7 +82,8 @@ type FromPage =
 	| { type: 'openSettings' }
 	| { type: 'useDatabase'; id: string }
 	| { type: 'connectPostgres' }
-	| { type: 'forgetPostgres'; id: string };
+	| { type: 'forgetPostgres'; id: string }
+	| SetupMessage;
 
 export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 	private pages = new Set<vscode.Webview>();
@@ -91,6 +95,7 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 	private run?: Run;
 	private history: Run[] = [];           // newest first
 	private nextId = 1;
+	private setup?: SetupPage;                 // while there is one, the page shows it instead of Explore
 	private timer: NodeJS.Timeout;
 
 	constructor(private media: vscode.Uri, private backend: Backend) {
@@ -151,6 +156,7 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 			case 'useDatabase': this.backend.useDatabase(message.id); break;
 			case 'connectPostgres': this.backend.connectPostgres(); break;
 			case 'forgetPostgres': this.backend.forgetPostgres(message.id); break;
+			case 'setup': this.backend.setup(message); break;
 		}
 	}
 
@@ -160,11 +166,16 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 
 	private show() {
 		const state = {
+			setup: this.setup,
 			database: this.database,
 			databases: this.backend.databases(),
 			problem: this.problem,
 			model: this.model,
-			models: this.models.map((name) => ({ name, recommended: name === this.backend.recommendedModel() })),
+			models: this.models.map((name) => ({
+				name,
+				recommended: name === this.backend.recommendedModel(),
+				download: this.backend.needsDownload(name),
+			})),
 			run: this.run,
 			history: this.history.map((r) => ({
 				question: r.question,
@@ -234,6 +245,12 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 		if (this.run?.id !== id || this.run.phase !== 'asking') { return; }
 		this.run.partial = sql;
 		for (const page of this.pages) { page.postMessage({ partial: sql }); }
+	}
+
+	// Show the setup page, or Explore again when there's no setup.
+	showSetup(setup: SetupPage | undefined) {
+		this.setup = setup;
+		this.show();
 	}
 
 	// The button at the top of the page. The history stays.

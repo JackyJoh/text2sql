@@ -16,6 +16,11 @@
 	let state;                 // the latest from explore.ts
 	let open = '';             // the id of the menu that's open: 'database', 'models' or ''
 	let drawnAnswer = '';      // what #answer shows now
+	let drawnSetup = '';       // what #setup shows now
+	/** @type {HTMLElement | undefined} */
+	let stepList;              // the rows of the install, while it runs
+	/** @type {Record<string, boolean>} */
+	const ticks = {};          // the models the user ticked or unticked in setup
 
 	// The sidebar hides the query, to leave room for the rows. The tab has room for both.
 	const inTab = document.body.dataset.place === 'tab';
@@ -66,6 +71,11 @@
 	}
 
 	function draw() {
+		$('setup').hidden = !state.setup;
+		$('explore').hidden = !!state.setup;
+		if (state.setup) { drawSetup(state.setup); return; }
+		drawnSetup = '';
+		stepList = undefined;
 		const { database, model, models, run, history } = state;
 		drawDatabases(state.databases);
 		$('readonly').hidden = !database?.name;
@@ -81,6 +91,92 @@
 		$('history').replaceChildren(...(history.length
 			? [el('h2', '', 'History'), ...history.map(drawHistoryItem)] : []));
 	}
+
+	const setupMessage = (/** @type {object} */ message) => vscode.postMessage({ type: 'setup', ...message });
+
+	/** @param {any} setup */
+	function drawSetup(setup) {
+		// Only when it changed: drawing it again would take the focus away.
+		const now = JSON.stringify(setup);
+		if (now === drawnSetup) { return; }
+		drawnSetup = now;
+		if (setup.error) {
+			stepList = undefined;
+			$('setup').replaceChildren(el('h1', '', 'Install failed'), el('p', 'error message', setup.error),
+				el('div', 'setup-buttons', button('setup-button', () => setupMessage({ action: 'install', models: setup.chosen }), 'Try again'), closeButton(setup)));
+			return;
+		}
+		if (setup.steps) {
+			if (!stepList) {   // once, so a click on Cancel isn't lost when the numbers change
+				stepList = el('div', '');
+				$('setup').replaceChildren(el('h1', '', 'Installing'), el('p', '', 'Keep VS Code open until this finishes.'), stepList,
+					button('link', () => setupMessage({ action: 'cancel' }), 'Cancel'));
+			}
+			stepList.replaceChildren(...setup.steps.map(drawStep));
+			return;
+		}
+		stepList = undefined;
+		const start = button('setup-button', () => {
+			start.disabled = true;
+			setupMessage({ action: 'install', models: setup.models.filter(isTicked).map((/** @type {any} */ m) => m.name) });
+		}, 'Install');
+		const update = () => { start.disabled = !setup.models.some(isTicked); };
+		$('setup').replaceChildren(
+			el('h1', '', 'Setup'),
+			el('p', '', setup.adding ? 'This model isn\'t installed yet.' : 'Select the models to install. Python and llama.cpp will be installed with them.'),
+			...setup.models.map((/** @type {any} */ m) => drawChoice(m, update)),
+			...(setup.llama ? [drawLlama(setup.llama)] : []),
+			el('div', 'setup-buttons', start, closeButton(setup)));
+		update();
+	}
+	/** Back to Explore if that already works, or from an error to the choices. @param {any} setup */
+	function closeButton(setup) {
+		return (setup.adding || setup.error) && button('link', () => setupMessage({ action: 'close' }), 'Back');
+	}
+	/** What the user ticked, or else what we suggest. Their own file counts as a tick. @param {any} m */
+	function isTicked(m) {
+		return ticks[m.name] ?? (m.ticked || !!m.file);
+	}
+	/** @param {any} m @param {() => void} update */
+	function drawChoice(m, update) {
+		const box = /** @type {HTMLInputElement} */ (el('input', ''));
+		box.type = 'checkbox';
+		box.checked = isTicked(m);
+		box.addEventListener('change', () => { ticks[m.name] = box.checked; update(); });
+		return el('div', 'item',
+			el('label', 'choice', box, el('span', '', m.title), el('span', 'right muted', m.file ? 'Your file' : `${gigabytes(m.bytes)} GB download`),
+				el('span', 'note muted', m.note), el('span', 'right muted', `~${gigabytes(m.vramBytes)} GB VRAM`)),
+			drawOwnFile(m.name, m.file, () => { delete ticks[m.name]; }));
+	}
+	/** @param {{file?: string}} llama */
+	function drawLlama({ file }) {
+		return el('div', 'item',
+			el('div', 'choice', el('span', 'no-box'), el('span', '', 'llama.cpp'), el('span', 'right muted', file ? 'Your file' : '40 MB download'),
+				el('span', 'note muted', 'Runs the models')),
+			drawOwnFile('llama', file, () => { }));
+	}
+	/** The line to use a file they already have. @param {string} item @param {string | undefined} file @param {() => void} onPick */
+	function drawOwnFile(item, file, onPick) {
+		if (!file) { return el('div', 'own', button('link', () => { onPick(); setupMessage({ action: 'pick', item }); }, 'I already have it…')); }
+		const name = el('span', 'muted', file.split(/[\\/]/).pop());
+		name.title = file;
+		return el('div', 'own', name, button('link', () => setupMessage({ action: 'unpick', item }), 'Download instead'));
+	}
+	/** @param {any} step */
+	function drawStep({ name, status, note: doing, bytes, totalBytes }) {
+		const working = status === 'working';
+		const note = status === 'done' ? 'Done' : !working ? '' : doing || (totalBytes ? `${gigabytes(bytes)} of ${gigabytes(totalBytes)} GB` : 'Installing');
+		const row = el('div', 'step', el('div', status === 'waiting' ? 'muted' : '', el('span', '', name), el('span', 'muted', note)));
+		if (working && totalBytes && !doing) {
+			const bar = /** @type {HTMLProgressElement} */ (el('progress', ''));
+			bar.max = totalBytes;
+			bar.value = bytes;
+			bar.setAttribute('aria-label', name);
+			row.append(bar);
+		}
+		return row;
+	}
+	const gigabytes = (/** @type {number} */ bytes) => (bytes / 1e9).toFixed(1);
 
 	function drawAnswer() {
 		const { database, model, run } = state;
@@ -110,11 +206,11 @@
 		return b;
 	}
 
-	/** @param {any} model @param {{name: string, recommended: boolean}[]} models */
+	/** @param {any} model @param {{name: string, recommended: boolean, download: boolean}[]} models */
 	function drawModels(model, models) {
 		drawPicker('models', model.name, model.loaded ? `Loaded: ${model.loaded}` : 'Switch model', models.map((m) => ({
 			text: m.name,
-			note: m.name === model.name ? 'current' : m.recommended ? 'recommended' : '',
+			note: m.name === model.name ? 'current' : m.download ? 'download' : m.recommended ? 'recommended' : '',
 			message: { type: 'setModel', name: m.name },
 		})));
 	}

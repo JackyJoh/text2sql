@@ -64,8 +64,8 @@
       "properties": {
         "text2sql.pythonPath": {
           "type": "string",
-          "default": "python",
-          "description": "Python that has the text2sql package installed. A command name, an absolute path, or a path relative to the workspace folder."
+          "default": "",
+          "description": "Your own Python, with the text2sql package installed. If empty, the extension uses the one Setup installs. A command name, an absolute path, or a path relative to the workspace folder."
         },
         "text2sql.schemaPath": {
           "type": "string",
@@ -91,7 +91,7 @@
         "text2sql.llamaServerPath": {
           "type": "string",
           "default": "",
-          "description": "The llama-server program from llama.cpp. If set, the extension runs it with the chosen model. If empty, start it yourself. A command name, an absolute path, or a path relative to the workspace folder."
+          "description": "Your own llama-server program, from llama.cpp. The extension runs it with the chosen model. If empty, it uses the one Setup installs. A command name, an absolute path, or a path relative to the workspace folder."
         },
         "text2sql.serverUrl": {
           "type": "string",

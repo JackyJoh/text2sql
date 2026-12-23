@@ -11,6 +11,8 @@ import * as readline from 'readline';
 import * as vscode from 'vscode';
 import { LanguageClient, ServerOptions } from 'vscode-languageclient/node';
 import { ASK_PROGRESS, Databases, Explore, EXPLORE_VIEW, ModelStatus, SavedPostgres } from './explore';
+import { cancelInstall, pythonEnv } from './install';
+import { Setup } from './setup';
 
 // Must match EXPLAIN in python/src/text2sql/lsp.py. (The server can also stream progress, but
 // a hover can't show it: every update re-runs VS Code's hover fade-in.)
@@ -37,6 +39,7 @@ let schemaWatcher: vscode.FileSystemWatcher | undefined;
 let hover: HoverExplanation | undefined;
 let llama: LlamaServer | undefined;
 let explore: Explore | undefined;
+let setup: Setup;
 let storage: vscode.ExtensionContext;             // for the Postgres address
 let lastSuggestError: string | undefined;         // so a repeated autocomplete problem is logged once
 
@@ -46,6 +49,23 @@ export function activate(context: vscode.ExtensionContext) {
 	// One channel for the whole session, so each restart doesn't add another "text2sql" entry.
 	output = vscode.window.createOutputChannel('text2sql', { log: true });
 	storage = context;
+	setup = new Setup(context, {
+		python: pythonSource(),
+		log: (line) => output.info(line),
+		settings: () => {
+			const config = vscode.workspace.getConfiguration('text2sql');
+			const { modelsFile, model } = readSettings();
+			return {
+				ownPython: !!config.get<string>('pythonPath')?.trim(),
+				ownLlama: config.get<string>('llamaServerPath')?.trim() ?? '',
+				modelsFile,
+				model,
+			};
+		},
+		show: (page) => explore!.showSetup(page),
+		saveModel,
+		finished: () => { restartServer('setup finished'); llama!.update(); },
+	});
 	hover = new HoverExplanation(vscode.Uri.joinPath(context.extensionUri, 'media', 'mark.svg'));
 	started = beginServer();   // the LSP handshake (initialize), in the background
 	started.catch(() => { /* shown in the hover on the next Explain */ });
@@ -60,7 +80,10 @@ export function activate(context: vscode.ExtensionContext) {
 		useDatabase,
 		connectPostgres,
 		forgetPostgres,
+		setup: (message) => setup.receive(message),
+		needsDownload: (name) => setup.missing(name),
 	});
+	if (setup.needed) { setup.open(); }
 	llama = new LlamaServer(() => explore!.updateModel());
 	llama.update();
 
@@ -93,27 +116,38 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 interface Settings {
-	pythonPath: string;
+	pythonPath: string;   // '' if there's none yet: setup hasn't been done
+	pythonEnv: Record<string, string>;
 	schemaPath: string;   // '' if unset
 	dialect: string;
 	model: string;
 	modelsFile: string;   // '' if unset
-	llamaServerPath: string;   // '' if unset: the user starts llama-server
+	llamaServerPath: string;   // '' if there's none: the user starts llama-server
+	modelFile: string;         // where Setup put the model, '' if it didn't
 	serverUrl: string;
 }
 
 function readSettings(): Settings {
 	const config = vscode.workspace.getConfiguration('text2sql');
 	const get = (key: string) => (config.get<string>(key) ?? '').trim();
+	const ownPython = resolvePath(get('pythonPath'), true);
 	return {
-		pythonPath: resolvePath(get('pythonPath') || 'python', true),
+		pythonPath: ownPython || (setup.python ?? ''),
+		pythonEnv: ownPython ? {} : pythonEnv(pythonSource()),
 		schemaPath: resolvePath(get('schemaPath'), false),
 		dialect: get('dialect'),
 		model: get('model'),
 		modelsFile: resolvePath(get('modelsFile'), false),
-		llamaServerPath: resolvePath(get('llamaServerPath'), true),
+		llamaServerPath: resolvePath(get('llamaServerPath'), true) || (setup.llama ?? ''),
+		modelFile: setup.modelFile(get('model')) ?? '',
 		serverUrl: get('serverUrl'),
 	};
+}
+
+// Our python/ folder: inside the extension once it's packaged, next to it in the repo.
+function pythonSource(): string {
+	const packaged = path.join(storage.extensionPath, 'python');
+	return fs.existsSync(packaged) ? packaged : path.join(storage.extensionPath, '..', '..', 'python');
 }
 
 // Absolute paths are used as-is; relative ones start from the first workspace folder.
@@ -130,6 +164,10 @@ function resolvePath(value: string, isCommand: boolean): string {
 async function beginServer(): Promise<void> {
 	const s = readSettings();
 	problem = undefined;
+	if (!s.pythonPath) {
+		problem = 'text2sql isn\'t set up yet. Click its icon in the sidebar to install it.';
+		return;
+	}
 	const { current } = databases();
 	const address = current === 'file' ? undefined : await storage.secrets.get(secretKey(current));
 	if (address) {
@@ -152,7 +190,7 @@ async function startClient(s: Settings, database: string[], env: Record<string, 
 	const server: ServerOptions = {
 		command: s.pythonPath,
 		args: ['-m', 'text2sql.lsp', ...database, '--model', s.model, '--url', s.serverUrl, ...modelsFileArgs(s)],
-		options: { env: { ...process.env, ...env } },
+		options: { env: { ...process.env, ...s.pythonEnv, ...env } },
 	};
 	client = new LanguageClient('text2sql', 'text2sql', server, {
 		outputChannel: output,
@@ -257,8 +295,9 @@ async function connectPostgres(typed = '') {
 interface Tried { name?: string; server?: string; error?: string }
 function tryPostgres(address: string): Promise<Tried> {
 	return new Promise((resolve) => {
-		const options = { timeout: 30_000, env: { ...process.env, [POSTGRES_URL]: address } };
-		execFile(readSettings().pythonPath, ['-m', 'text2sql.postgres'], options, (error, stdout, stderr) => {
+		const s = readSettings();
+		const options = { timeout: 30_000, env: { ...process.env, ...s.pythonEnv, [POSTGRES_URL]: address } };
+		execFile(s.pythonPath, ['-m', 'text2sql.postgres'], options, (error, stdout, stderr) => {
 			try {
 				resolve(JSON.parse(stdout) as Tried);
 			} catch {
@@ -291,7 +330,7 @@ async function chooseModel() {
 		vscode.window.showErrorMessage(`text2sql: ${e instanceof Error ? e.message : String(e)}`);
 		return;
 	}
-	const items = names.map((name) => ({ label: name, description: name === s.model ? 'current' : undefined }));
+	const items = names.map((name) => ({ label: name, description: name === s.model ? 'current' : setup.missing(name) ? 'not installed' : undefined }));
 	const picked = await vscode.window.showQuickPick(items, {
 		title: 'Choose a model',
 		placeHolder: s.llamaServerPath ? undefined : 'Must match the model llama-server has loaded',
@@ -300,6 +339,15 @@ async function chooseModel() {
 }
 
 async function setModel(name: string) {
+	if (setup.missing(name)) {
+		setup.open(name);
+		await vscode.commands.executeCommand(`${EXPLORE_VIEW}.focus`);
+		return;
+	}
+	await saveModel(name);
+}
+
+async function saveModel(name: string) {
 	if (name === readSettings().model) {
 		llama!.update();   // nothing to save, but if it failed to start, this tries again
 		return;
@@ -314,8 +362,10 @@ async function setModel(name: string) {
 // Ask Python for the names (config.py prints them). Not the language server: it isn't running
 // when no schema is set, or when the current model's name is wrong.
 function modelNames(s: Settings): Promise<string[]> {
+	if (!s.pythonPath) { return Promise.reject(new Error('Not set up yet. Click the text2sql icon in the sidebar to install it.')); }
 	return new Promise((resolve, reject) => {
-		execFile(s.pythonPath, ['-m', 'text2sql.config', ...modelsFileArgs(s)], { timeout: 10_000 }, (error, stdout, stderr) => {
+		const options = { timeout: 10_000, env: { ...process.env, ...s.pythonEnv } };
+		execFile(s.pythonPath, ['-m', 'text2sql.config', ...modelsFileArgs(s)], options, (error, stdout, stderr) => {
 			if (error) {
 				// The last line of stderr says what went wrong; there's none if Python didn't start.
 				reject(new Error(stderr.trim().split(/\r?\n/).pop() || error.message));
@@ -352,8 +402,8 @@ class LlamaServer implements vscode.Disposable {
 		this.queue = this.queue.then(async () => {
 			const s = readSettings();
 			const args = ['-m', 'text2sql.serve', '--llama-server', s.llamaServerPath, '--model', s.model, '--url', s.serverUrl,
-				...modelsFileArgs(s)];
-			const wanted = s.llamaServerPath ? JSON.stringify([s.pythonPath, ...args]) : '';
+				...modelsFileArgs(s), ...(s.modelFile ? ['--model-file', s.modelFile] : [])];
+			const wanted = s.llamaServerPath && s.pythonPath ? JSON.stringify([s.pythonPath, ...args]) : '';
 			if (this.child && this.running === wanted) { return; }
 			await this.stopChild();
 			if (wanted) {
@@ -364,7 +414,7 @@ class LlamaServer implements vscode.Disposable {
 	}
 
 	private start(s: Settings, args: string[]) {
-		const child = spawn(s.pythonPath, args, { windowsHide: true });
+		const child = spawn(s.pythonPath, args, { windowsHide: true, env: { ...process.env, ...s.pythonEnv } });
 		this.child = child;
 		const ended = () => {
 			if (this.child === child) {
@@ -691,6 +741,7 @@ function narrow(text: string, width = HOVER_LINE_CHARS): string {
 
 // Runs when VS Code shuts the extension down: stop llama-server and the Python server with it.
 export async function deactivate() {
+	cancelInstall();
 	await llama?.stop();
 	try { await started; } catch { /* nothing running */ }
 	try { await client?.stop(); } catch { /* it never fully started */ }

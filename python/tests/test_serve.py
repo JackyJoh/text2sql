@@ -96,3 +96,15 @@ def test_crash_is_reported(port):
     lines = [json.loads(p.stdout.readline()) for _ in range(2)]
     p.communicate(timeout=20)
     assert lines[1] == {"state": "failed", "message": "llama-server stopped by itself (exit code 3)"}
+
+
+def test_the_file_setup_downloaded(tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr("text2sql.serve.run", lambda command, config, url: started.append(command) or 0)
+    ours, theirs = tmp_path / "ours.gguf", tmp_path / "theirs.gguf"
+    ours.touch(), theirs.touch()
+    args = ["--llama-server", "x", "--model", "cecil-400m-sql", "--model-file", str(ours)]
+    assert main(args) == 0 and started[-1][1:3] == ["-m", str(ours)]
+    mine = tmp_path / "models.json"   # a path in the user's models file wins
+    mine.write_text(json.dumps({"cecil-400m-sql": {"path": str(theirs)}}))
+    assert main([*args, "--models-file", str(mine)]) == 0 and started[-1][1:3] == ["-m", str(theirs)]

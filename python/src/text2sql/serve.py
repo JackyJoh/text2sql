@@ -20,6 +20,7 @@ started is left alone.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import subprocess
 import sys
@@ -118,11 +119,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--llama-server", required=True, help="the llama-server program")
     ap.add_argument("--model", required=True, help="model config name")
     ap.add_argument("--models-file", default=str(SHIPPED), help="JSON of your own models")
+    ap.add_argument("--model-file", default="", help="the GGUF file, if the models file doesn't give a path")
     ap.add_argument("--url", default=DEFAULT_URL, help="where it should listen")
     a = ap.parse_args(argv)
     url = a.url.rstrip("/")
     try:
         config = load_model_config(a.model, a.models_file)
+        if a.model_file and not config.path:
+            config = dataclasses.replace(config, path=a.model_file)
         command = llama_command(a.llama_server, config, url)
     except (ValueError, KeyError) as e:
         report("failed", message=str(e.args[0]))
