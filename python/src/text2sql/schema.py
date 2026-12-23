@@ -9,12 +9,13 @@
 Built from SQLite's own metadata (PRAGMA), so every database renders the same way. Copied from
 text2sql-model/src/wrapper/schema.py, which training and eval render through, so prompts here match
 what the model was trained on. postgres_tables() reads the Postgres schema that text2sql-model's
-src/postgres/convert.py writes; a live Postgres connection isn't supported yet.
+src/postgres/convert.py writes; postgres.py reads a live database, in the same style.
 """
 from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
 from functools import lru_cache
 
@@ -64,8 +65,12 @@ def examples(con: sqlite3.Connection, table: str, column: str) -> list[str]:
     """Up to N_VALUES distinct short values from the first SAMPLE_ROWS non-null rows."""
     rows = con.execute(f"SELECT {always_quote(column)} FROM {always_quote(table)} "
                        f"WHERE {always_quote(column)} IS NOT NULL LIMIT {SAMPLE_ROWS}").fetchall()
+    return pick_examples(v for (v,) in rows)
+
+
+def pick_examples(values: Iterable[object]) -> list[str]:
     out: list[str] = []
-    for (v,) in rows:
+    for v in values:
         if not isinstance(v, str):
             continue
         v = v.strip()
@@ -77,11 +82,11 @@ def examples(con: sqlite3.Connection, table: str, column: str) -> list[str]:
     return out
 
 
-def _example_comment(values: list[str]) -> str:
+def example_comment(values: list[str]) -> str:
     return "  -- e.g. " + ", ".join("'" + v.replace("'", "''") + "'" for v in values)
 
 
-def _create_table(name: str, lines: list[tuple[str, str]]) -> str:
+def create_table(name: str, lines: list[tuple[str, str]]) -> str:
     """lines are (definition, trailing comment or ""); the comma goes before the comment."""
     body = [f"  {text}{'' if i == len(lines) - 1 else ','}{comment}" for i, (text, comment) in enumerate(lines)]
     return f"CREATE TABLE {name} (\n" + "\n".join(body) + "\n);"
@@ -107,11 +112,11 @@ def sqlite_table(con: sqlite3.Connection, table: str, values: bool) -> str:
         comment = ""
         if values and is_text(col_type) and not pk and name not in refs:  # keys: IDs, no meaning
             ex = examples(con, table, name)
-            comment = _example_comment(ex) if ex else ""
+            comment = example_comment(ex) if ex else ""
         lines.append((" ".join(parts), comment))
     if len(pk_cols) > 1:
         lines.append((f"PRIMARY KEY ({', '.join(quote(c) for c in pk_cols)})", ""))
-    return _create_table(quote(table), lines)
+    return create_table(quote(table), lines)
 
 
 def sqlite_tables(con: sqlite3.Connection, values: bool) -> dict[str, str]:
@@ -184,9 +189,9 @@ def postgres_tables(schema: str, con: sqlite3.Connection, values: bool) -> dict[
             column = names.get(_plain(name).lower())
             if values and is_text(typ) and name not in pk and name not in refs and column:
                 ex = examples(con, source, column)
-                comment = _example_comment(ex) if ex else ""
+                comment = example_comment(ex) if ex else ""
             lines.append((" ".join(parts), comment))
         if len(pk) > 1:
             lines.append((f"PRIMARY KEY ({', '.join(pk)})", ""))
-        out[_plain(table).lower()] = _create_table(table, lines + tail)
+        out[_plain(table).lower()] = create_table(table, lines + tail)
     return out

@@ -15,6 +15,8 @@ dependencies = [
     "tree-sitter-python>=0.23",
     "tree-sitter-typescript>=0.23",
     "sqloxide>=0.61",
+    # Explore on a live Postgres database (postgres.py)
+    "psycopg[binary]>=3.2,<4",
     # Matching a question to tables by meaning (embed.py): runs the embedding model on the CPU
     "onnxruntime",
     "tokenizers>=0.23,<1",   # 1.0 renamed the calls embed.py uses

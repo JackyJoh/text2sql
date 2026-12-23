@@ -19,7 +19,8 @@ from text2sql.build import build
 from text2sql.config import ModelConfig
 from text2sql.inputs import PromptInput
 from text2sql.model import DEFAULT_URL, Completion, call_model, count_tokens
-from text2sql.select_tables import PromptTooLong, Table, fit_tables, named_tables, rank_tables
+from text2sql.select_tables import (PromptTooLong, SupportsSimilarity, Table, fit_tables, named_tables,
+                                    rank_tables)
 
 MAX_ANSWER_TOKENS = 96   # eval's EXPLAIN_MAX_NEW; answers are usually 20-40 tokens
 
@@ -60,13 +61,15 @@ def explain(sql: str, schema_ddl: str, current_path: str, dialect: str, config: 
 
 
 def fit_prompt(prompt_with: Callable[[str], str], schema_ddl: str, sql: str, config: ModelConfig,
-               answer_tokens: int, url: str, tables: Sequence[Table] = (), text: str = "") -> str:
+               answer_tokens: int, url: str, tables: Sequence[Table] = (), text: str = "",
+               embedder: SupportsSimilarity | None = None) -> str:
     """The finished prompt: with the whole schema if it fits, else with the tables sql needs most.
-    Autocomplete uses this too.
+    Autocomplete and Explore use this too.
 
     prompt_with    schema text -> the whole prompt
     answer_tokens  room to leave for the answer
-    text           more to rank tables by, such as the code around the query
+    text           more to rank tables by, such as the code around the query, or the question
+    embedder       if given, also rank tables by meaning, from text
 
     Raises PromptTooLong if it can't fit.
     """
@@ -74,7 +77,8 @@ def fit_prompt(prompt_with: Callable[[str], str], schema_ddl: str, sql: str, con
     prompt = prompt_with(schema_ddl)
     n = count_tokens(prompt, url=url)
     if n > limit and tables:
-        prompt, n = fit_tables(rank_tables(tables, sql=sql, text=text), named_tables(tables, sql), limit,
+        prompt, n = fit_tables(rank_tables(tables, sql=sql, text=text, embedder=embedder),
+                               named_tables(tables, sql), limit,
                                build_prompt=prompt_with,
                                count_prompt=lambda text: count_tokens(text, url=url),
                                count_table=lambda text: count_table_tokens(text, url))
