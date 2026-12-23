@@ -1,7 +1,7 @@
 {
   "name": "text2sql",
   "displayName": "text2sql",
-  "description": "Explain SQL queries with a local model.",
+  "description": "Ask your database questions, autocomplete SQL, and explain it, with a local model.",
   "version": "0.0.1",
   "engines": {
     "vscode": "^1.146.0"
@@ -30,6 +30,17 @@
         "title": "text2sql: Choose Model"
       },
       {
+        "command": "text2sql.clearExplore",
+        "title": "Clear",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "text2sql.openExploreTab",
+        "title": "Open in Full Window",
+        "category": "text2sql Explore",
+        "icon": "$(screen-full)"
+      },
+      {
         "command": "text2sql.insertComment",
         "title": "Insert as Comment"
       },
@@ -38,6 +49,16 @@
         "title": "Copy"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "text2sql", "title": "text2sql", "icon": "media/activity.svg" }
+      ]
+    },
+    "views": {
+      "text2sql": [
+        { "type": "webview", "id": "text2sql.explore", "name": "Explore", "icon": "media/activity.svg" }
+      ]
+    },
     "configuration": {
       "title": "text2sql",
       "properties": {
@@ -49,7 +70,7 @@
         "text2sql.schemaPath": {
           "type": "string",
           "default": "",
-          "description": "Your database schema: a .sql file or a SQLite .db file. Absolute, or relative to the workspace folder."
+          "description": "Your database schema: a .sql file or a SQLite .db file. Explore needs a .db file, and runs its queries on it. Absolute, or relative to the workspace folder."
         },
         "text2sql.dialect": {
           "type": "string",
@@ -87,10 +108,30 @@
           "group": "navigation"
         }
       ],
+      "view/title": [
+        {
+          "command": "text2sql.openExploreTab",
+          "when": "view == text2sql.explore",
+          "group": "navigation@1"
+        },
+        {
+          "command": "text2sql.clearExplore",
+          "when": "view == text2sql.explore",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "text2sql.clearExplore",
+          "when": "activeWebviewPanelId == 'text2sql.exploreTab'",
+          "group": "navigation"
+        }
+      ],
       "commandPalette": [
         { "command": "text2sql.explainRange", "when": "false" },
         { "command": "text2sql.insertComment", "when": "false" },
-        { "command": "text2sql.copy", "when": "false" }
+        { "command": "text2sql.copy", "when": "false" },
+        { "command": "text2sql.clearExplore", "when": "false" }
       ]
     }
   },

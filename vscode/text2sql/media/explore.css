@@ -1,0 +1,98 @@
+/* Explore's page. Plain on purpose, like the rest of VS Code: text and thin lines, and orange only
+   for Run, links and SQL keywords. VS Code sets the class on <body> to match the user's theme. */
+
+body.vscode-dark, body.vscode-high-contrast {
+  --bg: #181A1F; --bg-input: #14161A; --bg-menu: #1F2227; --hover: #23272D; --selected: #2B2F36;
+  --line: #2B2F36; --line-strong: #3A3F48;
+  --text: #E6E4DF; --muted: #9DA0A7;
+  --accent: #F27A33; --accent-text: #F58A4B; --on-accent: #14161A;
+  --error: #F28B7B; --warning: #E5B567;
+  --keyword: #F39A5A; --function: #E6C97A; --string: #9CCB8B; --number: #7CC4E0;
+  color-scheme: dark;
+}
+body.vscode-light, body.vscode-high-contrast-light {
+  --bg: #F6F5F2; --bg-input: #FFFFFF; --bg-menu: #FFFFFF; --hover: #E9E6E0; --selected: #DAD7D0;
+  --line: #DAD7D0; --line-strong: #C4C0B7;
+  --text: #1B1D21; --muted: #565A62;
+  --accent: #C94C0A; --accent-text: #B8470A; --on-accent: #FFFFFF;
+  --error: #B3261E; --warning: #8A5A00;
+  --keyword: #B8470A; --function: #8A6100; --string: #2F7A3A; --number: #0A6E94;
+  color-scheme: light;
+}
+
+body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: 13px/1.4 var(--vscode-font-family, system-ui); }
+* { box-sizing: border-box; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+
+main { padding: 6px 12px 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+main div:empty { display: none; }
+
+/* Narrow: one column, as if #left and #right weren't there, with the query above the rows. */
+#left, #right { display: contents; }
+#query { order: 1; }
+#answer { order: 2; }
+#history { order: 3; }
+.top { display: flex; justify-content: space-between; gap: 12px; }
+.muted, .null { color: var(--muted); }
+.link { color: var(--accent-text); }
+.link:hover { text-decoration: underline; }
+
+/* the question */
+.ask { border: 1px solid var(--line-strong); border-radius: 2px; background: var(--bg-input); }
+.ask:focus-within { border-color: var(--accent); }
+.ask textarea { display: block; width: 100%; resize: none; border: 0; outline: none; background: none; padding: 6px 8px; font: inherit; color: inherit; }
+.ask textarea::placeholder { color: var(--muted); }
+.ask-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 4px 8px; }
+#run { padding: 3px 12px; border-radius: 2px; background: var(--accent); color: var(--on-accent); }
+#run:disabled { background: none; color: var(--muted); }
+
+/* the database and the model: a name that opens a menu */
+.picker { position: relative; min-width: 0; }
+.picked { display: flex; align-items: center; gap: 4px; max-width: 100%; }
+#models .picked { color: var(--muted); font-size: 12px; }
+#models .picked:hover { color: var(--text); }
+.picked span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; }
+.menu { position: absolute; z-index: 1; left: -8px; top: calc(100% + 6px); min-width: 220px; padding: 4px 0; background: var(--bg-menu); border: 1px solid var(--line-strong); border-radius: 2px; }
+.menu div { display: flex; }
+.menu button { display: flex; flex: 1; justify-content: space-between; gap: 16px; padding: 3px 8px; white-space: nowrap; }
+.menu .remove { flex: none; color: var(--muted); }
+.menu .remove:hover { color: var(--text); }
+.menu button:hover, .row:hover { background: var(--hover); }
+
+/* the answer */
+#answer { display: flex; flex-direction: column; gap: 12px; }
+.bar { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+.bar button { margin-left: 12px; }
+.bar button:hover { color: var(--text); }
+.sql { overflow-x: auto; margin: 0; font: 12px/18px var(--vscode-editor-font-family, monospace); }
+.kw { color: var(--keyword); } .fn { color: var(--function); } .st { color: var(--string); } .nu { color: var(--number); } .cm { color: var(--muted); }
+.rows { max-height: 320px; overflow: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 3px 16px 3px 0; text-align: left; white-space: nowrap; }
+th { position: sticky; top: 0; background: var(--bg); color: var(--muted); font-weight: normal; box-shadow: 0 1px var(--line); }
+tr + tr td { border-top: 1px solid var(--line); }
+th:last-child, td:last-child { padding-right: 4px; }
+.right { text-align: right; }
+.error { color: var(--error); }
+.warning { color: var(--warning); }
+.message { overflow-wrap: anywhere; }
+
+/* examples and history */
+.row { display: flex; justify-content: space-between; gap: 12px; width: calc(100% + 16px); margin: 0 -8px; padding: 2px 8px; }
+.row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row span + span { flex: none; }
+.row.current { background: var(--selected); }
+h2 { margin: 0 0 4px; font-size: 12px; font-weight: normal; color: var(--muted); }
+
+/* Wide: the rows fill the left side; the query and the history are on the right. */
+@media (min-width: 800px) {
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 34%); gap: 24px; height: 100vh; padding: 16px 20px; }
+  #left, #right { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+  #right { overflow-y: auto; padding-right: 8px; }
+  #answer { flex: 1; min-height: 0; }
+  .result { display: flex; flex-direction: column; min-height: 0; }
+  .rows { max-height: none; }
+}

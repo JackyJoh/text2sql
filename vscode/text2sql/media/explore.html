@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- Explore's page. explore.ts fills in the {{...}}; explore.js draws the rest. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{csp}}">
+<link rel="stylesheet" href="{{css}}">
+</head>
+<body data-place="{{place}}">
+<main>
+<div id="left">
+<div class="top"><div id="database" class="picker"></div><span id="readonly" class="muted" hidden>read-only</span></div>
+<div class="ask">
+<textarea id="question" rows="3" placeholder="Ask about your data" aria-label="Question"></textarea>
+<div class="ask-row"><div id="models" class="picker"></div><button id="run">Run</button></div>
+</div>
+<div id="answer" aria-live="polite"></div>
+</div>
+<div id="right">
+<div id="query"></div>
+<div id="history"></div>
+</div>
+</main>
+<script nonce="{{nonce}}" src="{{js}}"></script>
+</body>
+</html>

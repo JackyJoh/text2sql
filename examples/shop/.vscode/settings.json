@@ -1,7 +1,7 @@
 {
 	"text2sql.pythonPath": "../../python/.venv/Scripts/python.exe",
-	"text2sql.schemaPath": "schema.sql",
-	"text2sql.dialect": "postgres",
+	"text2sql.schemaPath": "shop.db",
+	"text2sql.dialect": "sqlite",
 	"text2sql.model": "qwen2.5-coder-3b-sql",
 	"editor.inlineSuggest.enabled": true,
 	"github.copilot.enable": { "*": false }

@@ -1,71 +1,106 @@
-# text2sql README
+# text2sql
 
-This is the README for your extension "text2sql". After writing up a brief description, we recommend including the following sections.
+Ask your database questions in plain English, autocomplete SQL as you type, and see what any query does. The model runs on your own machine: no API keys, no cloud.
 
-## Features
+It works with Postgres and SQLite, in `.sql` files and in queries inside Python and TypeScript.
 
-Describe specific features of your extension including screenshots of your extension in action. Image paths are relative to this README file.
+## Setup
 
-For example if there is an image subfolder under your extension project workspace:
+The extension isn't packaged yet, so for now you run it from this repo. You need Python 3.12, Node.js, and VS Code.
 
-\!\[feature X\]\(images/feature-x.png\)
+1. **Install the Python part.** From `python/`:
 
-> Tip: Many popular extensions utilize animations. This is an excellent way to show off your extension! We recommend short, focused animations that are easy to follow.
+   ```
+   py -3.12 -m venv .venv
+   .venv/Scripts/python.exe -m pip install -e .
+   ```
 
-## Requirements
+2. **Install llama.cpp**, the program that runs the model. Get the CUDA build from its GitHub releases page if you have an NVIDIA GPU, or run `winget install ggml.llamacpp`.
 
-If you have any requirements or dependencies, add a section describing those and how to install and configure them.
+3. **Install the extension's packages.** From `vscode/text2sql/`, run `npm install`.
 
-## Extension Settings
+4. **Open it.** Open the repo in VS Code and press F5. A second window opens on a small example shop, with the extension loaded.
 
-Include if your extension adds any VS Code settings through the `contributes.configuration` extension point.
+5. **Say where llama-server is.** In that window, open Settings, search for `text2sql.llamaServerPath`, and enter the path to `llama-server`. The extension then starts the model for you. The first time, it downloads it (3.1 GB for the recommended one).
 
-For example:
+To use it on your own project, open that folder in the second window and set `text2sql.pythonPath` (the `python.exe` inside `.venv`) and `text2sql.schemaPath` (your schema).
 
-This extension contributes the following settings:
+## Explore: ask your database
 
-* `myExtension.enable`: Enable/disable this extension.
-* `myExtension.thing`: Set to `blah` to do something.
+1. Click the text2sql icon on the left edge of VS Code.
+2. Type a question, like "top 5 customers by revenue", and press Enter.
+3. The query appears as it's written, then the rows.
 
-## Known Issues
+**Show query** opens the SQL, and **Copy** copies it. Your past questions are under History until you close VS Code. The button at the top opens Explore as a full window, with more room for wide tables.
 
-Calling out known issues can help limit users opening duplicate issues against your extension.
+Explore can only read. A query that would change data is blocked, a slow one is stopped after 5 seconds, and you see the first 200 rows.
 
-## Release Notes
+The model can misread a question and still return rows that look right, so check the query before you rely on a number. Being specific helps: "revenue per country, not counting cancelled orders".
 
-Users appreciate release notes as you update your extension.
+### Choosing the database
 
-### 1.0.0
+Click the database's name at the top of Explore.
 
-Initial release of ...
+- **SQLite:** set `text2sql.schemaPath` to your `.db` file.
+- **Postgres:** choose **Connect to Postgres…** and paste the address, like `postgresql://user:password@localhost:5432/shop`. Autocomplete and Explain use its tables too.
 
-### 1.0.1
+Addresses are kept in VS Code's secret storage, never in your settings. The × next to a database deletes its address and password.
 
-Fixed issue #.
+## Autocomplete
 
-### 1.1.0
+Pause while typing a query, and the next part appears in gray. Press Tab to accept it.
 
-Added features X, Y, and Z.
+You get one clause at a time. To get the whole query, write what you want in a comment above it:
 
----
+```sql
+-- number of customers per country
+SELECT
+```
 
-## Following extension guidelines
+Suggestions that use a table or column you don't have are hidden.
 
-Ensure that you've read through the extensions guidelines and follow the best practices for creating your extension.
+## Explain
 
-* [Extension Guidelines](https://code.visualstudio.com/api/references/extension-guidelines)
+Click **Explain** above any query, or highlight one, right-click, and choose **text2sql: Explain**. A box shows what it does in one sentence, with links to copy it or insert it as a comment above the query.
 
-## Working with Markdown
+## Models
 
-You can author your README using Visual Studio Code. Here are some useful editor keyboard shortcuts:
+Click the model's name in Explore's question box to switch, or run **text2sql: Choose Model** from Ctrl+Shift+P.
 
-* Split the editor (`Cmd+\` on macOS or `Ctrl+\` on Windows and Linux).
-* Toggle preview (`Shift+Cmd+V` on macOS or `Shift+Ctrl+V` on Windows and Linux).
-* Press `Ctrl+Space` (Windows, Linux, macOS) to see a list of Markdown snippets.
+| Model | GPU memory | |
+|---|---|---|
+| `qwen2.5-coder-3b-sql` | 3.7 GB | Recommended, the most accurate |
+| `cecil-400m-sql` | 1.5 GB | Faster, for simple queries on small schemas |
 
-## For more information
+To add your own, make a JSON file shaped like `python/src/text2sql/models.json` and set `text2sql.modelsFile` to it. If you already have one of our models as a file, it only needs a `path`.
 
-* [Visual Studio Code's Markdown Support](http://code.visualstudio.com/docs/languages/markdown)
-* [Markdown Syntax Reference](https://help.github.com/articles/markdown-basics/)
+## If something isn't working
 
-**Enjoy!**
+- **"The model isn't running."** Check `text2sql.llamaServerPath`, or start llama-server yourself on port 8080.
+- **No Explain links or suggestions.** Set `text2sql.schemaPath`, or connect to Postgres.
+- **No gray text.** Turn on `editor.inlineSuggest.enabled`. If Copilot is on, its suggestions can show up instead of ours.
+- **"Can't use the Postgres database."** Check that it's running, then click **Try again**.
+- **New tables don't show up.** For Postgres, pick the database again from the menu in Explore. Schema files reload when you save them.
+- **Anything else:** the Output panel has two logs, **text2sql** and **text2sql: llama-server**.
+
+## Settings
+
+Paths can be absolute or relative to the folder you have open.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `text2sql.pythonPath` | `python` | Python with the `text2sql` package installed |
+| `text2sql.schemaPath` | none | Your schema: a `.sql` file or a SQLite `.db` file |
+| `text2sql.dialect` | `postgres` | `postgres` or `sqlite`, for the queries in your code |
+| `text2sql.model` | `qwen2.5-coder-3b-sql` | The model |
+| `text2sql.modelsFile` | none | Your own models |
+| `text2sql.llamaServerPath` | none | The llama-server program. If empty, start it yourself |
+| `text2sql.serverUrl` | `http://127.0.0.1:8080` | Where llama-server listens |
+
+## Working on the extension
+
+It's a thin client: the Python server in `python/` does all the prompt and model work.
+
+- `src/extension.ts` starts the server and handles Explain, autocomplete, and the settings. `src/explore.ts` and `media/explore.*` are Explore.
+- After an edit, press Ctrl+Shift+F5. That restarts the Python server too.
+- To get a test database, run `python examples/shop/make_db.py` with a Postgres address, or use the `shop.db` that's already there.

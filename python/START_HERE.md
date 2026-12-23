@@ -41,7 +41,9 @@ Names in these sketches aren't final.
 | LSP server with the `text2sql/explain` request | Done |
 | Finding SQL in Python, TypeScript, and .sql files (`find_sql()`), and an Explain lens above each query | Done |
 | Schema from a SQLite file or a `.sql` file | Done |
-| Schema from live Postgres, and from DDL in code | New |
+| Schema from live Postgres (`postgres.py`) | Done |
+| Schema from DDL in code | New |
+| Explore: `ask()` writes a query from a question, `run()` runs it read-only on SQLite or Postgres | Done |
 | Starting llama-server (`serve.py`), used by the extension | Done; installing llama.cpp is still by hand |
 | Testing suggestions on the database | New |
 | `sql()` and the lockfile | New |
@@ -80,7 +82,7 @@ explain("SELECT name FROM customers WHERE country = 'DE'", schema, "q.py", "post
 
 Use `"cecil-400m-sql"` when llama-server is running the 400M. A config that doesn't match the loaded model gives garbage, because the two use different markers.
 
-The LSP server is `python -m text2sql.lsp --schema ... --dialect ...`. It talks over stdin and stdout, so it isn't useful to run by hand; the VS Code extension starts it (see `vscode/START_HERE.md`).
+The LSP server is `python -m text2sql.lsp --schema ... --dialect ...`. It talks over stdin and stdout, so it isn't useful to run by hand; the VS Code extension starts it (see `vscode/text2sql/README.md`).
 
 ## Layout
 
@@ -95,10 +97,13 @@ python/
     serve.py              runs llama-server for the extension, and stops it when VS Code goes away
     explain.py            explain()
     complete.py           complete(): autocomplete at the cursor
+    ask.py                ask(): a question in, a query out, for Explore
+    layout.py             splits a one-line query over several lines
+    run.py, postgres.py   run a query, read-only, on SQLite or Postgres; postgres.py also reads its schema
     tidy.py               shortens a suggestion to one clause, and hides it if it's broken
     detect.py             find_sql(): where the SQL is in a file (tree-sitter, a splitter, sqloxide);
                           sql_at(): the query at the cursor
-    lsp.py                the LSP server: the explain and complete requests, and the Explain lenses
+    lsp.py                the LSP server: the explain, complete, and Explore requests, and the Explain lenses
   tests/                  fake_server.py stands in for llama-server
     detect_cases/         ~190 cases for find_sql(), written before the code; see its README.md
 ```

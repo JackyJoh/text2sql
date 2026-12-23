@@ -1,0 +1,301 @@
+// Draws Explore's page from the state explore.ts sends, and tells it what the user does.
+// @ts-check
+(() => {
+	// @ts-ignore: VS Code adds this function to the page
+	const vscode = acquireVsCodeApi();
+	const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
+	const question = /** @type {HTMLTextAreaElement} */ ($('question'));
+	const runButton = /** @type {HTMLButtonElement} */ ($('run'));
+
+	const KEYWORDS = new Set(('SELECT FROM WHERE JOIN LEFT RIGHT INNER OUTER FULL CROSS NATURAL ON USING GROUP BY ORDER LIMIT '
+		+ 'OFFSET AS AND OR NOT IN IS NULL DISTINCT HAVING DESC ASC CASE WHEN THEN ELSE END INTERVAL WITH RECURSIVE UNION ALL '
+		+ 'INTERSECT EXCEPT EXISTS BETWEEN LIKE ILIKE GLOB OVER PARTITION ROWS PRECEDING FOLLOWING CURRENT ROW UNBOUNDED NULLS '
+		+ 'FIRST LAST FILTER INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE DROP ALTER RETURNING TRUE FALSE').split(' '));
+
+	/** @type {any} */
+	let state;                 // the latest from explore.ts
+	let open = '';             // the id of the menu that's open: 'database', 'models' or ''
+	let drawnAnswer = '';      // what #answer shows now
+
+	// The sidebar hides the query, to leave room for the rows. The tab has room for both.
+	const inTab = document.body.dataset.place === 'tab';
+	// What this page remembers itself. VS Code gives it back if the page is closed and reopened.
+	const saved = { question: '', showQuery: false, lastAsked: '', ...vscode.getState() };
+	const save = (/** @type {object} */ changes) => vscode.setState(Object.assign(saved, changes));
+
+	/** An element with a class, holding text and other elements. Text is never read as HTML.
+	 * @param {string} tag @param {string} cls @param {...(Node | string | false | undefined)} children */
+	function el(tag, cls, ...children) {
+		const e = document.createElement(tag);
+		if (cls) { e.className = cls; }
+		for (const child of children) { if (child) { e.append(child); } }
+		return e;
+	}
+	/** @param {string} cls @param {() => void} onClick @param {...(Node | string | false | undefined)} children */
+	function button(cls, onClick, ...children) {
+		const b = /** @type {HTMLButtonElement} */ (el('button', cls, ...children));
+		b.addEventListener('click', onClick);
+		return b;
+	}
+	function downArrow() {
+		const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		svg.setAttribute('viewBox', '0 0 16 16');
+		svg.setAttribute('class', 'icon');
+		svg.setAttribute('aria-hidden', 'true');
+		const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+		path.setAttribute('d', 'M3.5 6L8 10.5 12.5 6');
+		svg.append(path);
+		return svg;
+	}
+
+	const busy = () => state?.run && state.run.phase !== 'done';
+	const canAsk = () => state?.database && state.model?.status !== 'loading' && !busy();
+
+	function ask() {
+		const text = question.value.trim();
+		if (text && canAsk()) { vscode.postMessage({ type: 'ask', question: text }); }
+	}
+	/** @param {string} text */
+	function setQuestion(text) {
+		question.value = text;
+		save({ question: text });
+		drawRunButton();
+	}
+	function drawRunButton() {
+		runButton.disabled = !question.value.trim() || !canAsk();
+	}
+
+	function draw() {
+		const { database, model, models, run, history } = state;
+		drawDatabases(state.databases);
+		$('readonly').hidden = !database?.name;
+		if (model) { drawModels(model, models); }
+		// A new question, maybe asked on the other page or picked from the history.
+		if (run && run.question !== saved.lastAsked) {
+			save({ lastAsked: run.question });
+			setQuestion(run.question);
+		}
+		drawRunButton();
+		drawQuery(run);
+		drawAnswer();
+		$('history').replaceChildren(...(history.length
+			? [el('h2', '', 'History'), ...history.map(drawHistoryItem)] : []));
+	}
+
+	function drawAnswer() {
+		const { database, model, run } = state;
+		// Only when it changed: drawing it again would scroll the rows back to the top.
+		const answer = JSON.stringify([run, database, state.problem, model?.status]);
+		if (answer === drawnAnswer) { return; }
+		drawnAnswer = answer;
+		$('answer').replaceChildren(...(run?.error ? [] : drawModelProblem(model)), ...(run && !state.problem ? drawRun(run) : drawStart(database)));
+	}
+
+	/** A name that opens a menu. Picking an item sends its message; its ×, if it has one, sends remove.
+	 * @param {string} id @param {string} name @param {string} title
+	 * @param {{text: string, note?: string, message: object, remove?: object}[]} items */
+	function drawPicker(id, name, title, items) {
+		const toggle = button('picked', () => { open = open === id ? '' : id; draw(); }, el('span', '', name), downArrow());
+		toggle.title = title;
+		toggle.setAttribute('aria-expanded', String(open === id));
+		$(id).replaceChildren(toggle, ...(open === id ? [el('div', 'menu', ...items.map((item) =>
+			el('div', '', button('', () => { open = ''; vscode.postMessage(item.message); draw(); },
+				el('span', '', item.text), el('span', 'muted', item.note)), item.remove && removeButton(item.text, item.remove))))] : []));
+	}
+	/** @param {string} name @param {object} message */
+	function removeButton(name, message) {
+		const b = button('remove', () => vscode.postMessage(message), '×');
+		b.title = `Forget ${name} and its password`;
+		b.setAttribute('aria-label', b.title);
+		return b;
+	}
+
+	/** @param {any} model @param {{name: string, recommended: boolean}[]} models */
+	function drawModels(model, models) {
+		drawPicker('models', model.name, model.loaded ? `Loaded: ${model.loaded}` : 'Switch model', models.map((m) => ({
+			text: m.name,
+			note: m.name === model.name ? 'current' : m.recommended ? 'recommended' : '',
+			message: { type: 'setModel', name: m.name },
+		})));
+	}
+
+	/** @param {{current: string, file: string, postgres: {id: string, name: string, server: string}[]}} databases */
+	function drawDatabases({ current, file, postgres }) {
+		const name = current === 'file' ? file : postgres.find((p) => p.id === current)?.name;
+		const note = (/** @type {string} */ id, other = '') => id === current ? 'current' : other;
+		drawPicker('database', name || 'No database', 'Switch database', [
+			...(file ? [{ text: file, note: note('file'), message: { type: 'useDatabase', id: 'file' } }] : []),
+			...postgres.map(({ id, name, server }) => ({
+				text: name,
+				// Two called "shop": say where each one is.
+				note: note(id, postgres.some((p) => p.name === name && p.id !== id) ? server : ''),
+				message: { type: 'useDatabase', id },
+				remove: { type: 'forgetPostgres', id },
+			})),
+			{ text: 'Connect to Postgres…', message: { type: 'connectPostgres' } },
+		]);
+	}
+
+	/** Nothing while it's running: that's how it should be. @param {any} model */
+	function drawModelProblem(model) {
+		if (model?.status === 'loading') { return [el('div', 'muted', `Loading ${model.name}…`)]; }
+		if (model?.status === 'off') { return [el('div', 'warning', 'The model isn\'t running. Start llama-server to ask questions.')]; }
+		return [];
+	}
+
+	/** Before the first question. @param {any} database */
+	function drawStart(database) {
+		const settings = () => button('link', () => vscode.postMessage({ type: 'openSettings' }), 'Open setting');
+		if (state.problem) {
+			const id = state.databases.current;
+			return [message('error', state.problem, id === 'file' ? settings()
+				: button('link', () => vscode.postMessage({ type: 'useDatabase', id }), 'Try again'))];
+		}
+		if (!database) { return [el('div', 'muted', 'Starting…')]; }
+		const parts = [];
+		if (!database.name) {
+			parts.push(message('muted', 'This is only a schema, so there are no rows to show. Connect to Postgres above, or set the schema to a SQLite file.', settings()));
+		}
+		if (database.examples.length) {
+			parts.push(el('div', '', el('h2', '', 'Examples'), ...database.examples.map((/** @type {string} */ text) =>
+				button('row', () => { setQuestion(text); ask(); }, el('span', '', text)))));
+		}
+		return parts;
+	}
+
+	/** @param {any} run */
+	function drawRun(run) {
+		const { answer, result } = run;
+		const parts = [];
+		if (run.phase === 'asking' && !run.partial) { parts.push(el('div', 'muted', 'Writing the query…')); }
+		if (run.phase === 'running') { parts.push(el('div', 'muted', 'Running…')); }
+		if (run.phase !== 'done') { return parts; }
+
+		const retry = () => button('link', () => { setQuestion(run.question); ask(); }, 'Try again');
+		if (run.error) {
+			parts.push(message('error', run.error, retry()));
+		} else if (result?.blocked) {
+			parts.push(message('warning', 'Not run: Explore only reads data, and this query would change it.'));
+		} else if (result?.error) {
+			parts.push(message('error', result.error, retry()));
+		} else if (result) {
+			parts.push(drawRows(result));
+		} else if (answer.problem) {
+			parts.push(message('error', answer.problem, retry()));
+		} else {
+			parts.push(message('muted', 'Not run: there\'s no database to run it on.'));
+		}
+		return parts;
+	}
+
+	/** @param {string} cls @param {string} text @param {Node} [action] */
+	function message(cls, text, action) {
+		return el('div', 'message', el('div', cls, text), action);
+	}
+
+	/** @param {any} run */
+	function drawQuery(run) {
+		const answer = run?.answer;
+		if (!answer && run?.partial) {   // the model is still writing it
+			$('query').replaceChildren(el('div', 'bar', 'Writing the query…'), el('pre', 'sql', ...colored(run.partial)));
+			return;
+		}
+		if (!answer?.sql) { $('query').replaceChildren(); return; }
+		// When something went wrong, the query is what you want to look at.
+		const failed = run.phase === 'done' && (run.error || run.result?.error || (!run.result && answer.problem));
+		// While it runs it stays, so a slow query doesn't leave the page empty.
+		const visible = inTab || failed || saved.showQuery || run.phase === 'running';
+		const toggle = !inTab && !failed && button('', () => { save({ showQuery: !saved.showQuery }); drawQuery(run); },
+			saved.showQuery ? 'Hide query' : 'Show query');
+		const copy = button('', () => {
+			vscode.postMessage({ type: 'copy', text: answer.sql });
+			copy.textContent = 'Copied';
+			setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+		}, 'Copy');
+		// The same numbers as in Explain's box.
+		const stats = el('span', '', `${answer.seconds.toFixed(1)} s · ${answer.tokens} tok · ${Math.round(answer.tokPerSec)} tok/s`);
+		stats.title = answer.model;
+		$('query').replaceChildren(el('div', 'bar', stats, el('span', '', toggle, copy)));
+		if (visible) { $('query').append(el('pre', 'sql', ...colored(answer.sql))); }
+	}
+
+	const TOKEN = /(--.*)|('(?:[^']|'')*'?)|("[^"]*"?|`[^`]*`?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)(?=(\s*\()?)|\s+|./g;
+	/** @param {string} sql */
+	function colored(sql) {
+		return [...sql.matchAll(TOKEN)].map(([text, comment, string, , number, word, call]) => {
+			const cls = comment ? 'cm' : string ? 'st' : number ? 'nu'
+				: word && KEYWORDS.has(word.toUpperCase()) ? 'kw' : word && call ? 'fn' : '';
+			return cls ? el('span', cls, text) : text;
+		});
+	}
+
+	/** @param {any} result */
+	function drawRows(result) {
+		const { columns, rows, more } = result;
+		const count = more ? `First ${rows.length} rows` : countRows(rows.length);
+		const ms = result.seconds * 1000;
+		const isNumber = columns.map((/** @type {string} */ _, /** @type {number} */ i) =>
+			rows.some((/** @type {any[]} */ r) => r[i] !== null) && rows.every((/** @type {any[]} */ r) => r[i] === null || typeof r[i] === 'number'));
+		const side = (/** @type {number} */ i) => isNumber[i] ? 'right' : '';
+		const table = el('table', '',
+			el('thead', '', el('tr', '', ...columns.map((/** @type {string} */ name, /** @type {number} */ i) => el('th', side(i), name)))),
+			el('tbody', '', ...rows.map((/** @type {any[]} */ row) => el('tr', '', ...row.map((value, i) =>
+				el('td', side(i), value === null ? el('span', 'null', 'NULL') : cell(value)))))));
+		const scroller = el('div', 'rows', table);
+		scroller.tabIndex = 0;   // so the keyboard can scroll it
+		return el('div', 'result', el('div', 'bar', el('span', '', count), el('span', '', `${ms < 100 ? ms.toFixed(1) : Math.round(ms)} ms`)), scroller);
+	}
+
+	/** Sums of prices come out as 12.299999999999999; show 12.3. @param {string | number} value */
+	function cell(value) {
+		return typeof value === 'number' && !Number.isInteger(value) ? String(Number(value.toPrecision(Math.abs(value) < 1e9 ? 12 : 15))) : String(value);
+	}
+
+	/** @param {number} n */
+	function countRows(n) {
+		return n === 1 ? '1 row' : `${n} rows`;
+	}
+
+	/** @param {any} item @param {number} index */
+	function drawHistoryItem(item, index) {
+		const note = item.outcome !== 'ok' ? item.outcome
+			: item.rows === undefined ? 'not run' : item.more ? `${item.rows}+ rows` : countRows(item.rows);
+		const b = button(item.current ? 'row current' : 'row', () => {
+			if (busy()) { return; }
+			save({ lastAsked: '' });   // so its question goes in the box, even if it was the last one asked
+			vscode.postMessage({ type: 'show', index });
+		}, el('span', '', item.question), el('span', 'muted', note));
+		b.title = item.question;
+		return b;
+	}
+
+	runButton.addEventListener('click', ask);
+	question.value = saved.question;
+	drawRunButton();
+	question.addEventListener('input', () => setQuestion(question.value));
+	question.addEventListener('keydown', (e) => {
+		// Shift+Enter is a new line. isComposing: Enter is picking a word in a Japanese, Chinese... keyboard.
+		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); }
+	});
+	document.addEventListener('click', (e) => {
+		// composedPath, because the click may have redrawn the button it was on.
+		if (open && !e.composedPath().includes($(open))) { open = ''; draw(); }
+	});
+	document.addEventListener('keydown', (e) => {
+		if (open && e.key === 'Escape') { open = ''; draw(); }
+	});
+	window.addEventListener('message', (e) => {
+		if (e.data.clear) { setQuestion(''); question.focus(); return; }
+		if (e.data.partial !== undefined) {
+			if (busy()) {
+				state.run.partial = e.data.partial;
+				drawQuery(state.run);
+				drawAnswer();
+			}
+			return;
+		}
+		state = e.data;
+		draw();
+	});
+	vscode.postMessage({ type: 'ready' });
+})();

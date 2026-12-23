@@ -87,18 +87,20 @@ The full design is in `text2sql-model/docs/wrapper_design.md`.
 
 ## Where it stands
 
-Explain and autocomplete work end to end in VS Code. An **Explain** lens sits above every SQL query in Python, TypeScript, and .sql files; clicking it (or highlighting a query, right-clicking, and choosing **text2sql: Explain**) shows the sentence in a hover box. Autocomplete shows gray text when you pause while typing a query, and Tab accepts it. Setup for each half is in `python/START_HERE.md` and `vscode/START_HERE.md`.
+Explain, autocomplete, and Explore work end to end in VS Code. An **Explain** lens sits above every SQL query in Python, TypeScript, and .sql files; clicking it (or highlighting a query, right-clicking, and choosing **text2sql: Explain**) shows the sentence in a hover box. Autocomplete shows gray text when you pause while typing a query, and Tab accepts it. Explore is a page in the sidebar, or a full window: a question in English goes in, and the query and its rows come out, from SQLite or live Postgres. Setup is in `python/START_HERE.md` and `vscode/text2sql/README.md`.
 
 ```
 VS Code extension      vscode/text2sql, TypeScript
   │  textDocument/codeLens: where are the queries? (standard LSP request)
   │  text2sql/explain {sql, path}: explain this one (our own request)
   │  text2sql/complete {uri, position}: what goes at the cursor? (also ours)
+  │  text2sql/ask {question}, then text2sql/run {sql}: Explore
   ▼
 LSP server             python -m text2sql.lsp, built on pygls
   │  find_sql() (detect.py): find the queries in a file
   │  explain(): build the prompt, check its length
   │  sql_at(), complete(), tidy(): find the query at the cursor, ask, clean up the answer
+  │  ask(), run(): write the query, then run it read-only
   ▼
 llama-server           POST /tokenize, then POST /completion
 ```
@@ -114,7 +116,7 @@ The prompt code came over from `text2sql-model/src/wrapper/` into `python/src/te
 - **Stats in the reply.** llama-server reports tokens written and tokens per second with each answer; the server passes them along, and the extension adds the total time.
 - **A hover box, not the comments API.** We tried an inline block under the query built on VS Code's comments API. It looked heavy (two header rows, and it pushed code down), and it opened VS Code's Comments panel by itself, which an extension can only stop by changing the user's settings. The hover is lighter.
 - **Hover tricks.** VS Code won't refresh a hover that's already open, so the extension closes it and reopens it to swap "Explaining…" for the answer (`editor.action.hideHover`, an internal command, not documented API). Opening it focused keeps it open when the mouse moves. Extensions can't set a hover's width, so the extension breaks lines itself at about 64 characters.
-- **Streaming is server-side only.** If a request includes an `id`, the server sends the text so far as `text2sql/explainProgress` notifications. The extension doesn't use them, because every hover refresh replays VS Code's fade-in. They're there for a webview later.
+- **Streaming is server-side only.** If a request includes an `id`, the server sends the text so far as `text2sql/explainProgress` notifications. The extension doesn't use them, because every hover refresh replays VS Code's fade-in. Explore streams its query the same way (`text2sql/askProgress`).
 - **Settings restart the server.** Changing a `text2sql.*` setting, or saving the schema file, restarts the Python server, since it reads the schema once at startup. The hover's model label comes from llama-server's `/props`, falling back to the `text2sql.model` setting.
 - **The test window loads no other extensions.** One of the installed extensions crashed it.
 - **Finding SQL in code (`detect.py`).** `find_sql(text, language)` returns each query with its exact position, in three steps:
@@ -129,6 +131,9 @@ The prompt code came over from `text2sql-model/src/wrapper/` into `python/src/te
 - **One clause at a time.** Past the next clause the model is guessing. If a `--` comment above the query says what it should do, the whole query is shown.
 - **Broken suggestions are hidden (`tidy.py`):** ones that don't parse, or that use a table or column the schema doesn't have.
 - **The extension runs llama-server (`serve.py`)** when `text2sql.llamaServerPath` is set, and stops it when VS Code closes. Our models download from Hugging Face the first time; users add their own in a JSON file (`text2sql.modelsFile`).
+- **Explore can only read.** SQLite files open read-only, and Postgres queries run as a cursor in a read-only transaction. Both stop after 5 seconds and return at most 200 rows.
+- **One Explore page, two places.** The sidebar and the full window show the same state, which lives in the extension, not the page. The sidebar hides the query to leave room for the rows.
+- **Postgres addresses hold passwords,** so they're in VS Code's secret storage and reach Python through an environment variable, never a setting or the command line.
 
 ### Open
 
@@ -140,5 +145,5 @@ The prompt code came over from `text2sql-model/src/wrapper/` into `python/src/te
 
 ## Next up
 
-1. **Explore**, in the extension (still to be defined).
+1. **Package and publish the extension.**
 2. **`sql("...")` and the lockfile.**

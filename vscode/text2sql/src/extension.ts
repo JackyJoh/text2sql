@@ -1,6 +1,7 @@
 // The text2sql extension: a thin client for the Python language server in python/.
 // All prompt and model work happens in Python; this file starts the server and shows its answers:
 // an explanation of the highlighted SQL in a hover box, and autocomplete as gray text while typing.
+// Explore, the page in the sidebar, is in explore.ts.
 
 import { ChildProcess, execFile, spawn } from 'child_process';
 import * as fs from 'fs';
@@ -9,6 +10,7 @@ import * as path from 'path';
 import * as readline from 'readline';
 import * as vscode from 'vscode';
 import { LanguageClient, ServerOptions } from 'vscode-languageclient/node';
+import { ASK_PROGRESS, Databases, Explore, EXPLORE_VIEW, ModelStatus, SavedPostgres } from './explore';
 
 // Must match EXPLAIN in python/src/text2sql/lsp.py. (The server can also stream progress, but
 // a hover can't show it: every update re-runs VS Code's hover fade-in.)
@@ -34,24 +36,39 @@ let output: vscode.LogOutputChannel;
 let schemaWatcher: vscode.FileSystemWatcher | undefined;
 let hover: HoverExplanation | undefined;
 let llama: LlamaServer | undefined;
+let explore: Explore | undefined;
+let storage: vscode.ExtensionContext;             // for the Postgres address
 let lastSuggestError: string | undefined;         // so a repeated autocomplete problem is logged once
 
-// Runs the first time a text2sql command is used, or a Python, TypeScript or SQL file opens
+// Runs the first time a text2sql command is used, Explore opens, or a Python, TypeScript or SQL file opens
 // (see activationEvents in package.json), so the lenses show up without a command first.
 export function activate(context: vscode.ExtensionContext) {
 	// One channel for the whole session, so each restart doesn't add another "text2sql" entry.
 	output = vscode.window.createOutputChannel('text2sql', { log: true });
+	storage = context;
 	hover = new HoverExplanation(vscode.Uri.joinPath(context.extensionUri, 'media', 'mark.svg'));
 	started = beginServer();   // the LSP handshake (initialize), in the background
 	started.catch(() => { /* shown in the hover on the next Explain */ });
 	watchSchema();
-	llama = new LlamaServer();
+	explore = new Explore(vscode.Uri.joinPath(context.extensionUri, 'media'), {
+		request,
+		modelStatus,
+		modelNames: () => modelNames(readSettings()),
+		recommendedModel: () => vscode.workspace.getConfiguration('text2sql').inspect<string>('model')?.defaultValue ?? '',
+		setModel,
+		databases,
+		useDatabase,
+		connectPostgres,
+		forgetPostgres,
+	});
+	llama = new LlamaServer(() => explore!.updateModel());
 	llama.update();
 
 	context.subscriptions.push(
 		output,
 		hover,
 		llama,
+		explore,
 		{ dispose: () => schemaWatcher?.dispose() },
 		vscode.workspace.onDidChangeConfiguration((e) => {
 			if (e.affectsConfiguration('text2sql')) {
@@ -64,6 +81,9 @@ export function activate(context: vscode.ExtensionContext) {
 		// The server's "Explain" lenses (above each SQL query) run this when clicked.
 		vscode.commands.registerCommand('text2sql.explainRange', explainRange),
 		vscode.commands.registerCommand('text2sql.chooseModel', chooseModel),
+		vscode.window.registerWebviewViewProvider(EXPLORE_VIEW, explore),
+		vscode.commands.registerCommand('text2sql.clearExplore', () => explore!.clear()),
+		vscode.commands.registerCommand('text2sql.openExploreTab', () => explore!.openTab()),
 		// The hover's links. There is only ever one explanation open, so they take no argument.
 		vscode.commands.registerCommand('text2sql.insertComment', () => hover!.insertAsComment()),
 		vscode.commands.registerCommand('text2sql.copy', () => hover!.copy()),
@@ -110,6 +130,12 @@ function resolvePath(value: string, isCommand: boolean): string {
 async function beginServer(): Promise<void> {
 	const s = readSettings();
 	problem = undefined;
+	const { current } = databases();
+	const address = current === 'file' ? undefined : await storage.secrets.get(secretKey(current));
+	if (address) {
+		await startClient(s, [], { [POSTGRES_URL]: address });
+		return;
+	}
 	if (!s.schemaPath) {
 		problem = 'No schema set: add text2sql.schemaPath in Settings.';
 		return;
@@ -118,11 +144,15 @@ async function beginServer(): Promise<void> {
 		problem = `Schema file not found: ${s.schemaPath}`;
 		return;
 	}
+	await startClient(s, ['--schema', s.schemaPath, '--dialect', s.dialect]);
+}
+
+async function startClient(s: Settings, database: string[], env: Record<string, string> = {}): Promise<void> {
 	// How to start the server: the client runs this command and talks to it over stdin/stdout.
 	const server: ServerOptions = {
 		command: s.pythonPath,
-		args: ['-m', 'text2sql.lsp', '--schema', s.schemaPath, '--dialect', s.dialect, '--model', s.model, '--url', s.serverUrl,
-			...modelsFileArgs(s)],
+		args: ['-m', 'text2sql.lsp', ...database, '--model', s.model, '--url', s.serverUrl, ...modelsFileArgs(s)],
+		options: { env: { ...process.env, ...env } },
 	};
 	client = new LanguageClient('text2sql', 'text2sql', server, {
 		outputChannel: output,
@@ -130,6 +160,7 @@ async function beginServer(): Promise<void> {
 		// and for autocomplete.
 		documentSelector: FILES,
 	});
+	client.onNotification(ASK_PROGRESS, (p: { id: number; sql: string }) => explore!.progress(p));
 	await client.start();
 }
 
@@ -146,6 +177,15 @@ function restartServer(reason: string) {
 		await beginServer();
 	})();
 	started.catch(() => { /* shown in the hover on the next Explain */ });
+	explore?.refresh(true);   // it waits for the new server
+}
+
+// Send the Python server a request, once it's up. Throws a message to show the user as is.
+async function request<T>(method: string, params: object, token?: vscode.CancellationToken): Promise<T> {
+	await started;   // throws if the server failed to start
+	if (problem || !client) { throw new Error(problem ?? 'The server is not running.'); }
+	// Not (method, params, undefined): that sends a list of both instead of params.
+	return token ? client.sendRequest<T>(method, params, token) : client.sendRequest<T>(method, params);
 }
 
 // Restart when the schema file changes (the server reads it once, at startup).
@@ -156,10 +196,84 @@ function watchSchema() {
 	if (!schemaPath) { return; }
 	const folder = vscode.Uri.file(path.dirname(schemaPath));
 	schemaWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, path.basename(schemaPath)));
-	const restart = () => restartServer('schema changed');
+	const restart = () => { if (databases().current === 'file') { restartServer('schema changed'); } };
 	schemaWatcher.onDidChange(restart);
 	schemaWatcher.onDidCreate(restart);
 	schemaWatcher.onDidDelete(restart);
+}
+
+// The Postgres databases Explore can use instead of the schema file. An address has a password in
+// it, so it's in VS Code's secret storage, not in the settings. Each folder has its own list.
+const POSTGRES_URL = 'TEXT2SQL_POSTGRES_URL';   // same name in postgres.py
+
+function secretKey(id: string): string {
+	return `postgres:${vscode.workspace.workspaceFolders?.[0]?.uri.toString() ?? ''}:${id}`;
+}
+
+function databases(): Databases {
+	const { schemaPath } = readSettings();
+	const postgres = storage.workspaceState.get<SavedPostgres[]>('postgres', []);
+	const current = storage.workspaceState.get('database', 'file');
+	return {
+		current: postgres.some((p) => p.id === current) ? current : 'file',
+		file: schemaPath ? path.basename(schemaPath) : '',
+		postgres,
+	};
+}
+
+async function useDatabase(id: string) {
+	await storage.workspaceState.update('database', id);
+	explore!.clear();   // the rows on the page are from the other one
+	restartServer('database changed');
+}
+
+async function connectPostgres(typed = '') {
+	const address = (await vscode.window.showInputBox({
+		title: 'Connect to Postgres',
+		value: typed,
+		placeHolder: 'postgresql://user:password@localhost:5432/shop',
+		prompt: 'The address is kept in VS Code\'s secret storage, not in your settings.',
+		ignoreFocusOut: true,
+		validateInput: (text) => /^\s*postgres(ql)?(\+\w+)?:\/\//.test(text) ? undefined : 'It starts with postgresql://',
+	}))?.trim();
+	if (!address) { return; }
+
+	const { name, server, error } = await vscode.window.withProgress(
+		{ location: vscode.ProgressLocation.Notification, title: 'text2sql: connecting…' }, () => tryPostgres(address));
+	if (!name || !server) {
+		const again = 'Edit address';
+		if (await vscode.window.showErrorMessage(`text2sql: ${error}`, again) === again) { await connectPostgres(address); }
+		return;
+	}
+	// The same database again, maybe with a new password, takes the old one's place.
+	const id = `${server}/${name}`;
+	const others = databases().postgres.filter((p) => p.id !== id);
+	await storage.secrets.store(secretKey(id), address);
+	await storage.workspaceState.update('postgres', [...others, { id, name, server }]);
+	await useDatabase(id);
+}
+
+// Ask Python whether the address works (main in postgres.py), before saving it.
+interface Tried { name?: string; server?: string; error?: string }
+function tryPostgres(address: string): Promise<Tried> {
+	return new Promise((resolve) => {
+		const options = { timeout: 30_000, env: { ...process.env, [POSTGRES_URL]: address } };
+		execFile(readSettings().pythonPath, ['-m', 'text2sql.postgres'], options, (error, stdout, stderr) => {
+			try {
+				resolve(JSON.parse(stdout) as Tried);
+			} catch {
+				resolve({ error: stderr.trim().split(/\r?\n/).pop() || error?.message || 'no answer' });
+			}
+		});
+	});
+}
+
+async function forgetPostgres(id: string) {
+	const { current, postgres } = databases();
+	const wasCurrent = current === id;
+	await storage.secrets.delete(secretKey(id));
+	await storage.workspaceState.update('postgres', postgres.filter((p) => p.id !== id));
+	if (wasCurrent) { await useDatabase('file'); } else { explore!.refresh(); }
 }
 
 function modelsFileArgs(s: Settings): string[] {
@@ -182,8 +296,11 @@ async function chooseModel() {
 		title: 'Choose a model',
 		placeHolder: s.llamaServerPath ? undefined : 'Must match the model llama-server has loaded',
 	});
-	if (!picked) { return; }
-	if (picked.label === s.model) {
+	if (picked) { await setModel(picked.label); }
+}
+
+async function setModel(name: string) {
+	if (name === readSettings().model) {
 		llama!.update();   // nothing to save, but if it failed to start, this tries again
 		return;
 	}
@@ -191,7 +308,7 @@ async function chooseModel() {
 	// else the user's. Saving restarts the server (onDidChangeConfiguration).
 	const config = vscode.workspace.getConfiguration('text2sql');
 	const inWorkspace = config.inspect('model')?.workspaceValue !== undefined;
-	await config.update('model', picked.label, inWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
+	await config.update('model', name, inWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
 }
 
 // Ask Python for the names (config.py prints them). Not the language server: it isn't running
@@ -227,6 +344,8 @@ class LlamaServer implements vscode.Disposable {
 	private status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
 	private log = vscode.window.createOutputChannel('text2sql: llama-server');
 	loading = false;
+
+	constructor(private onChange: () => void) { }
 
 	// Make what's running match the settings. Does nothing if it already does.
 	update() {
@@ -277,6 +396,7 @@ class LlamaServer implements vscode.Disposable {
 		this.loading = loading;
 		this.status.text = text;
 		if (loading) { this.status.show(); } else { this.status.hide(); }
+		this.onChange();
 	}
 
 	private async showProblem(message: string) {
@@ -308,17 +428,29 @@ class LlamaServer implements vscode.Disposable {
 	}
 }
 
-// The name of the model llama-server has loaded, e.g. "qwen_lora-Q8_0". Never throws: if
-// llama-server doesn't answer, use the model name from the settings instead.
-async function modelLabel(s: Settings): Promise<string> {
+// The name of the model llama-server has loaded, e.g. "qwen_lora-Q8_0". Never throws: it's '' if
+// llama-server doesn't answer.
+async function loadedModel(s: Settings): Promise<string> {
 	try {
 		const props = JSON.parse(await httpGet(`${s.serverUrl.replace(/\/+$/, '')}/props`, 1500)) as { model_path?: string };
 		// model_path is a file path like "..\models\qwen_lora-Q8_0.gguf"; keep just the name.
-		const name = (props.model_path ?? '').split(/[\\/]/).pop()!.replace(/\.gguf$/i, '');
-		return name || s.model;
+		return (props.model_path ?? '').split(/[\\/]/).pop()!.replace(/\.gguf$/i, '');
 	} catch {
-		return s.model;
+		return '';
 	}
+}
+
+async function modelLabel(s: Settings): Promise<string> {
+	return await loadedModel(s) || s.model;
+}
+
+// For the top of the Explore page.
+async function modelStatus(): Promise<ModelStatus> {
+	const s = readSettings();
+	const onDevice = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(s.serverUrl);
+	const loaded = llama!.loading ? '' : await loadedModel(s);
+	const status = llama!.loading ? 'loading' : loaded ? 'ready' : 'off';
+	return { name: s.model, status, loaded, onDevice };
 }
 
 // GET a URL and return the body. Node's own http, not fetch: VS Code swaps in its own fetch for
@@ -347,9 +479,7 @@ async function suggest(doc: vscode.TextDocument, pos: vscode.Position, context: 
 	}
 	if (token.isCancellationRequested || llama!.loading) { return []; }
 	try {
-		await started;
-		if (problem || !client) { throw new Error(problem ?? 'The server is not running.'); }
-		const result = await client.sendRequest<ModelResult | null>(COMPLETE, {
+		const result = await request<ModelResult | null>(COMPLETE, {
 			uri: doc.uri.toString(),
 			position: { line: pos.line, character: pos.character },
 		}, token);
@@ -417,9 +547,7 @@ async function requestExplanation(editor: vscode.TextEditor): Promise<{ text: st
 	const settings = readSettings();
 	if (llama!.loading) { throw new Error('The model is still loading. Try again in a moment.'); }
 	const label = modelLabel(settings);   // asked alongside the explain request
-	await started;   // throws if the server failed to start; that message reaches the hover
-	if (problem || !client) { throw new Error(problem ?? 'The server is not running.'); }
-	const result = await client.sendRequest<ModelResult>(EXPLAIN, {
+	const result = await request<ModelResult>(EXPLAIN, {
 		sql: editor.document.getText(editor.selection),
 		path: editor.document.uri.fsPath,
 	});

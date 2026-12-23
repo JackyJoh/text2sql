@@ -34,7 +34,9 @@ Base Qwen is the same 3B model before fine-tuning. Scores are accuracy on BIRD M
 
 ## How it works
 
-Autocomplete and Explain work today, in a VS Code extension.
+Explore, autocomplete, and Explain work today, in a VS Code extension.
+
+**Explore** is a page in the sidebar where you ask your database a question, like "top 5 customers by revenue", and get the query and its rows. It works with SQLite and Postgres, and it can only read.
 
 Pause while typing a query, and **autocomplete** shows the next part in gray. Press Tab to accept it. You get one clause at a time, or the whole query if a `--` comment above it says what you want:
 
@@ -49,10 +51,10 @@ An **Explain** link appears above every SQL query in your Python, TypeScript, an
 
 Behind the scenes, the extension starts a small helper program on your machine. It finds the SQL in your files, turns a query and your schema into a prompt, and asks the model, which runs locally through llama.cpp. The extension can start the model for you, and you can switch models from a list or add your own. Your schema and queries are never sent anywhere.
 
-Install steps will come once the extension is packaged.
+The setup steps and a walkthrough are in the [extension's guide](vscode/text2sql/README.md). A one-click install will come once it's packaged.
 
 ## What you'll be able to do
 
 - **Explain SQL:** highlight a query, see what it does in plain English. Works today.
 - **Autocomplete:** finish your SQL as you type, in .sql files or in queries inside your code. Works today.
-- **English to SQL:** write what you need in plain English and get the SQL for it.
+- **English to SQL:** write what you need in plain English and get the SQL for it. Works today in Explore; calling it from your code is next.
