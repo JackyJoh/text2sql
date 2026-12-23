@@ -39,6 +39,7 @@ main div:empty { display: none; }
 .top { display: flex; justify-content: space-between; gap: 12px; }
 .muted, .null { color: var(--muted); }
 .link { color: var(--accent-text); }
+.links { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .link:hover { text-decoration: underline; }
 
 /* the question */

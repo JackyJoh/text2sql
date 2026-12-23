@@ -47,14 +47,48 @@ export function allowInstall() {
 	cancelled = false;
 }
 
-// Where the installed Python is, or undefined if there isn't one. The "done" file is written last,
-// so an install that was cut off doesn't count.
-export function installedPython(home: string): string | undefined {
-	return fs.existsSync(path.join(home, 'python-done')) ? pythonIn(home) : undefined;
+// Python and llama.cpp each go in a folder named after what's in it, like "llama.cpp-b12966". When an
+// extension update needs something newer, that gets a new folder, and the old one can stay in use
+// in another window until it's cleaned up. The "done" file is written last, so an install that was
+// cut off doesn't count.
+const PYTHON = 'python-env-';
+const LLAMA_CPP = 'llama.cpp-';
+
+function isDone(folder: string): boolean {
+	return fs.existsSync(path.join(folder, 'done'));
 }
 
-function pythonIn(home: string): string {
-	return path.join(home, 'python', 'Scripts', 'python.exe');
+function finish(home: string, prefix: string, folder: string) {
+	fs.writeFileSync(path.join(folder, 'done'), '');
+	for (const name of fs.readdirSync(home)) {
+		const old = path.join(home, name);
+		if (name.startsWith(prefix) && old !== folder) {
+			try { fs.rmSync(old, { recursive: true, force: true }); } catch { /* in use: it goes next time */ }
+		}
+	}
+}
+
+// Whether there's an older Python and llama.cpp, or a current one: this is an update, not a first install.
+export function hasAnyInstall(home: string): { python: boolean; llama: boolean } {
+	const names = fs.existsSync(home) ? fs.readdirSync(home) : [];
+	const any = (prefix: string) => names.some((name) => name.startsWith(prefix) && isDone(path.join(home, name)));
+	return { python: any(PYTHON), llama: any(LLAMA_CPP) };
+}
+
+// A folder for exactly these packages.
+function pythonFolder(home: string, source: string): string {
+	const packages = fs.readFileSync(path.join(source, 'requirements.txt'), 'utf8').replace(/\r/g, '');
+	return path.join(home, PYTHON + createHash('sha256').update(PYTHON_VERSION + packages).digest('hex').slice(0, 8));
+}
+
+// Where the installed Python is, or undefined if there isn't one with the packages we need now.
+export function installedPython(home: string, source: string): string | undefined {
+	const folder = pythonFolder(home, source);
+	return isDone(folder) ? pythonIn(folder) : undefined;
+}
+
+function pythonIn(folder: string): string {
+	return path.join(folder, 'Scripts', 'python.exe');
 }
 
 // Our Python code isn't copied: it stays in the extension, and this tells Python where. So
@@ -65,14 +99,12 @@ export function pythonEnv(source: string): Record<string, string> {
 
 // Install Python and the packages our code needs. source is our python/ folder. report gets what
 // it's doing now, for the page; log gets every line, for the Output panel.
-// TODO: when an update changes requirements.txt, install the new ones.
 export async function installPython(home: string, source: string, log: Log, report: Log) {
 	if (process.platform !== 'win32' || process.arch !== 'x64') {
 		throw new Error('Setup only works on 64-bit Windows for now.');
 	}
-	const done = path.join(home, 'python-done');
+	const folder = pythonFolder(home, source);
 	const temp = path.join(home, 'temp');
-	fs.rmSync(done, { force: true });
 	fs.rmSync(temp, { recursive: true, force: true });
 	fs.mkdirSync(temp, { recursive: true });
 	try {
@@ -91,18 +123,18 @@ export async function installPython(home: string, source: string, log: Log, repo
 			UV_NO_PROGRESS: '1',
 		};
 		report('Downloading Python');
-		await run(uv, ['venv', path.join(home, 'python'), '--python', PYTHON_VERSION, '--managed-python', '--clear'], env, log);
+		await run(uv, ['venv', folder, '--python', PYTHON_VERSION, '--managed-python', '--clear'], env, log);
 		report('Downloading packages');
 		let started = 0, finished = 0;   // uv only mentions the big ones, and downloads them all at once
-		await run(uv, ['pip', 'install', '--python', pythonIn(home), '--require-hashes', '-r', path.join(source, 'requirements.txt')], env, (line) => {
+		await run(uv, ['pip', 'install', '--python', pythonIn(folder), '--require-hashes', '-r', path.join(source, 'requirements.txt')], env, (line) => {
 			log(line);
 			if (/^\s*Downloading /.test(line)) { started++; }
 			if (/^\s*Downloaded /.test(line)) { finished++; report(`Downloading packages (${finished} of ${started})`); }
 			if (/^\s*Prepared /.test(line)) { report('Installing packages'); }
 		});
 		report('Checking');
-		await run(pythonIn(home), ['-c', 'import text2sql.lsp'], pythonEnv(source), log);   // does it work?
-		fs.writeFileSync(done, '');
+		await run(pythonIn(folder), ['-c', 'import text2sql.lsp'], pythonEnv(source), log);   // does it work?
+		finish(home, PYTHON, folder);
 	} finally {
 		// A virus scanner can hold on to a file for a moment. Leftovers go on the next install.
 		try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5 }); } catch { /* see above */ }
@@ -111,8 +143,8 @@ export async function installPython(home: string, source: string, log: Log, repo
 
 // The same for llama-server.
 export function installedLlama(home: string): string | undefined {
-	const folder = path.join(home, `llama.cpp-${LLAMA.version}`);
-	return fs.existsSync(path.join(folder, 'done')) ? path.join(folder, 'llama-server.exe') : undefined;
+	const folder = path.join(home, LLAMA_CPP + LLAMA.version);
+	return isDone(folder) ? path.join(folder, 'llama-server.exe') : undefined;
 }
 
 export async function installLlama(home: string, log: Log, report: Log) {
@@ -121,7 +153,7 @@ export async function installLlama(home: string, log: Log, report: Log) {
 		throw new Error('llama.cpp needs the Microsoft Visual C++ Redistributable. '
 			+ 'Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe, then try again.');
 	}
-	const folder = path.join(home, `llama.cpp-${LLAMA.version}`);
+	const folder = path.join(home, LLAMA_CPP + LLAMA.version);
 	fs.rmSync(folder, { recursive: true, force: true });
 	fs.mkdirSync(folder, { recursive: true });
 	const zip = path.join(folder, 'llama.zip');
@@ -130,7 +162,7 @@ export async function installLlama(home: string, log: Log, report: Log) {
 	report('Unzipping');
 	await run(system('tar.exe'), ['-xf', zip, '-C', folder], {}, log);
 	fs.rmSync(zip, { force: true, maxRetries: 5 });
-	fs.writeFileSync(path.join(folder, 'done'), '');
+	finish(home, LLAMA_CPP, folder);
 }
 
 // Where a model is, or undefined if it hasn't been downloaded.

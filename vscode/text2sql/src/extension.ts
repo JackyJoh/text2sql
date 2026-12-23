@@ -10,7 +10,8 @@ import * as path from 'path';
 import * as readline from 'readline';
 import * as vscode from 'vscode';
 import { LanguageClient, ServerOptions } from 'vscode-languageclient/node';
-import { ASK_PROGRESS, Databases, Explore, EXPLORE_VIEW, ModelStatus, SavedPostgres } from './explore';
+import { Databases, sqliteSchemaVersion } from './databases';
+import { ASK_PROGRESS, Explore, EXPLORE_VIEW, ModelStatus } from './explore';
 import { cancelInstall, pythonEnv } from './install';
 import { Setup } from './setup';
 
@@ -40,7 +41,8 @@ let hover: HoverExplanation | undefined;
 let llama: LlamaServer | undefined;
 let explore: Explore | undefined;
 let setup: Setup;
-let storage: vscode.ExtensionContext;             // for the Postgres address
+let databases: Databases;
+let storage: vscode.ExtensionContext;
 let lastSuggestError: string | undefined;         // so a repeated autocomplete problem is logged once
 
 // Runs the first time a text2sql command is used, Explore opens, or a Python, TypeScript or SQL file opens
@@ -67,9 +69,16 @@ export function activate(context: vscode.ExtensionContext) {
 		finished: () => { restartServer('setup finished'); llama!.update(); },
 	});
 	hover = new HoverExplanation(vscode.Uri.joinPath(context.extensionUri, 'media', 'mark.svg'));
+	databases = new Databases(context, {
+		settings: readSettings,
+		changed: () => {
+			explore!.clear();   // the rows on the page are from the other one
+			restartServer('database changed');
+		},
+		listed: () => explore!.refresh(),
+	});
 	started = beginServer();   // the LSP handshake (initialize), in the background
 	started.catch(() => { /* shown in the hover on the next Explain */ });
-	watchSchema();
 	explore = new Explore(vscode.Uri.joinPath(context.extensionUri, 'media'), {
 		request,
 		modelStatus,
@@ -77,13 +86,10 @@ export function activate(context: vscode.ExtensionContext) {
 		recommendedModel: () => vscode.workspace.getConfiguration('text2sql').inspect<string>('model')?.defaultValue ?? '',
 		setModel,
 		databases,
-		useDatabase,
-		connectPostgres,
-		forgetPostgres,
 		setup: (message) => setup.receive(message),
 		needsDownload: (name) => setup.missing(name),
 	});
-	if (setup.needed) { setup.open(); }
+	setup.start();
 	llama = new LlamaServer(() => explore!.updateModel());
 	llama.update();
 
@@ -96,7 +102,6 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.workspace.onDidChangeConfiguration((e) => {
 			if (e.affectsConfiguration('text2sql')) {
 				restartServer('settings changed');
-				watchSchema();   // schemaPath may have changed
 				llama!.update();   // so may the model
 			}
 		}),
@@ -146,8 +151,8 @@ function readSettings(): Settings {
 
 // Our python/ folder: inside the extension once it's packaged, next to it in the repo.
 function pythonSource(): string {
-	const packaged = path.join(storage.extensionPath, 'python');
-	return fs.existsSync(packaged) ? packaged : path.join(storage.extensionPath, '..', '..', 'python');
+	const inRepo = storage.extensionMode === vscode.ExtensionMode.Development;   // F5
+	return path.join(storage.extensionPath, ...(inRepo ? ['..', '..', 'python'] : ['python']));
 }
 
 // Absolute paths are used as-is; relative ones start from the first workspace folder.
@@ -160,7 +165,7 @@ function resolvePath(value: string, isCommand: boolean): string {
 }
 
 // Build a client from the current settings and start it. Rejects if the Python can't be run.
-// With no usable schema it doesn't start anything; it records why, for the hover.
+// With no usable database it doesn't start anything; it records why, for the hover.
 async function beginServer(): Promise<void> {
 	const s = readSettings();
 	problem = undefined;
@@ -168,21 +173,13 @@ async function beginServer(): Promise<void> {
 		problem = 'text2sql isn\'t set up yet. Click its icon in the sidebar to install it.';
 		return;
 	}
-	const { current } = databases();
-	const address = current === 'file' ? undefined : await storage.secrets.get(secretKey(current));
-	if (address) {
-		await startClient(s, [], { [POSTGRES_URL]: address });
+	const options = await databases.serverOptions();
+	watchSchema();   // it may be another file now
+	if ('problem' in options) {
+		problem = options.problem;
 		return;
 	}
-	if (!s.schemaPath) {
-		problem = 'No schema set: add text2sql.schemaPath in Settings.';
-		return;
-	}
-	if (!fs.existsSync(s.schemaPath)) {
-		problem = `Schema file not found: ${s.schemaPath}`;
-		return;
-	}
-	await startClient(s, ['--schema', s.schemaPath, '--dialect', s.dialect]);
+	await startClient(s, options.args, options.env);
 }
 
 async function startClient(s: Settings, database: string[], env: Record<string, string> = {}): Promise<void> {
@@ -226,93 +223,24 @@ async function request<T>(method: string, params: object, token?: vscode.Cancell
 	return token ? client.sendRequest<T>(method, params, token) : client.sendRequest<T>(method, params);
 }
 
-// Restart when the schema file changes (the server reads it once, at startup).
+// Restart when the current database's tables change (the server reads them once, at startup). A
+// SQLite file also changes whenever an app saves a row, and that doesn't matter here.
 function watchSchema() {
 	schemaWatcher?.dispose();
 	schemaWatcher = undefined;
-	const { schemaPath } = readSettings();
-	if (!schemaPath) { return; }
-	const folder = vscode.Uri.file(path.dirname(schemaPath));
-	schemaWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, path.basename(schemaPath)));
-	const restart = () => { if (databases().current === 'file') { restartServer('schema changed'); } };
+	const file = databases.currentFile();
+	if (!file) { return; }
+	let version = sqliteSchemaVersion(file);
+	schemaWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(file)), path.basename(file)));
+	const restart = () => {
+		const now = sqliteSchemaVersion(file);
+		if (now !== undefined && now === version) { return; }
+		version = now;
+		restartServer('schema changed');
+	};
 	schemaWatcher.onDidChange(restart);
 	schemaWatcher.onDidCreate(restart);
 	schemaWatcher.onDidDelete(restart);
-}
-
-// The Postgres databases Explore can use instead of the schema file. An address has a password in
-// it, so it's in VS Code's secret storage, not in the settings. Each folder has its own list.
-const POSTGRES_URL = 'TEXT2SQL_POSTGRES_URL';   // same name in postgres.py
-
-function secretKey(id: string): string {
-	return `postgres:${vscode.workspace.workspaceFolders?.[0]?.uri.toString() ?? ''}:${id}`;
-}
-
-function databases(): Databases {
-	const { schemaPath } = readSettings();
-	const postgres = storage.workspaceState.get<SavedPostgres[]>('postgres', []);
-	const current = storage.workspaceState.get('database', 'file');
-	return {
-		current: postgres.some((p) => p.id === current) ? current : 'file',
-		file: schemaPath ? path.basename(schemaPath) : '',
-		postgres,
-	};
-}
-
-async function useDatabase(id: string) {
-	await storage.workspaceState.update('database', id);
-	explore!.clear();   // the rows on the page are from the other one
-	restartServer('database changed');
-}
-
-async function connectPostgres(typed = '') {
-	const address = (await vscode.window.showInputBox({
-		title: 'Connect to Postgres',
-		value: typed,
-		placeHolder: 'postgresql://user:password@localhost:5432/shop',
-		prompt: 'The address is kept in VS Code\'s secret storage, not in your settings.',
-		ignoreFocusOut: true,
-		validateInput: (text) => /^\s*postgres(ql)?(\+\w+)?:\/\//.test(text) ? undefined : 'It starts with postgresql://',
-	}))?.trim();
-	if (!address) { return; }
-
-	const { name, server, error } = await vscode.window.withProgress(
-		{ location: vscode.ProgressLocation.Notification, title: 'text2sql: connecting…' }, () => tryPostgres(address));
-	if (!name || !server) {
-		const again = 'Edit address';
-		if (await vscode.window.showErrorMessage(`text2sql: ${error}`, again) === again) { await connectPostgres(address); }
-		return;
-	}
-	// The same database again, maybe with a new password, takes the old one's place.
-	const id = `${server}/${name}`;
-	const others = databases().postgres.filter((p) => p.id !== id);
-	await storage.secrets.store(secretKey(id), address);
-	await storage.workspaceState.update('postgres', [...others, { id, name, server }]);
-	await useDatabase(id);
-}
-
-// Ask Python whether the address works (main in postgres.py), before saving it.
-interface Tried { name?: string; server?: string; error?: string }
-function tryPostgres(address: string): Promise<Tried> {
-	return new Promise((resolve) => {
-		const s = readSettings();
-		const options = { timeout: 30_000, env: { ...process.env, ...s.pythonEnv, [POSTGRES_URL]: address } };
-		execFile(s.pythonPath, ['-m', 'text2sql.postgres'], options, (error, stdout, stderr) => {
-			try {
-				resolve(JSON.parse(stdout) as Tried);
-			} catch {
-				resolve({ error: stderr.trim().split(/\r?\n/).pop() || error?.message || 'no answer' });
-			}
-		});
-	});
-}
-
-async function forgetPostgres(id: string) {
-	const { current, postgres } = databases();
-	const wasCurrent = current === id;
-	await storage.secrets.delete(secretKey(id));
-	await storage.workspaceState.update('postgres', postgres.filter((p) => p.id !== id));
-	if (wasCurrent) { await useDatabase('file'); } else { explore!.refresh(); }
 }
 
 function modelsFileArgs(s: Settings): string[] {

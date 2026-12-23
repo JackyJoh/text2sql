@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-	allowInstall, cancelInstall, downloadModel, installedLlama, installedModel, installedPython, installLlama, installPython, ModelDownload,
+	allowInstall, cancelInstall, downloadModel, hasAnyInstall, installedLlama, installedModel, installedPython, installLlama, installPython, ModelDownload,
 } from './install';
 
 export interface SetupModel extends ModelDownload {
@@ -78,7 +78,7 @@ export class Setup {
 		this.home = context.globalStorageUri.fsPath;
 	}
 
-	get python() { return installedPython(this.home); }
+	get python() { return installedPython(this.home, this.host.python); }
 	get llama() { return installedLlama(this.home); }
 
 	// The file for one of our models: the user's own, or the one we downloaded.
@@ -97,6 +97,16 @@ export class Setup {
 		const s = this.host.settings();
 		if (s.ownPython) { return false; }
 		return !this.python || !(s.ownLlama || this.llama) || !(s.modelsFile || MODELS.some((m) => this.modelFile(m.name)));
+	}
+
+	// Called once, when the extension starts.
+	start() {
+		if (!this.needed) { return; }
+		const s = this.host.settings();
+		const has = hasAnyInstall(this.home);
+		const hasModel = s.modelsFile || MODELS.some((m) => this.modelFile(m.name));
+		// Set up before, and an update of the extension needs a newer Python or llama.cpp: just get it.
+		if (has.python && (s.ownLlama || has.llama) && hasModel) { this.install([]); } else { this.open(); }
 	}
 
 	// Whether picking this model means downloading it first.
@@ -216,7 +226,7 @@ export class Setup {
 			return;
 		}
 		// Use a model they have, not the default one they didn't pick.
-		const use = this.adding ?? (names.includes(s.model) || s.modelsFile ? undefined : models[0]?.name);
+		const use = this.adding ?? (names.includes(s.model) || s.modelsFile ? undefined : models[0]?.name);   // none after an update
 		if (use) { await this.host.saveModel(use); }
 		this.adding = undefined;
 		this.host.show(undefined);

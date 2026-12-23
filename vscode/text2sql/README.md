@@ -41,10 +41,10 @@ The model can misread a question and still return rows that look right, so check
 
 Click the database's name at the top of Explore.
 
-- **SQLite:** set `text2sql.schemaPath` to your `.db` file.
+- **SQLite:** files in the folder you have open are listed already, and if there's only one, it's used right away. For one somewhere else, choose **Open SQLite file…**
 - **Postgres:** choose **Connect to Postgres…** and paste the address, like `postgresql://user:password@localhost:5432/shop`. Autocomplete and Explain use its tables too.
 
-Addresses are kept in VS Code's secret storage, never in your settings. The × next to a database deletes its address and password.
+Addresses are kept in VS Code's secret storage, never in your settings. The × next to a database removes it from the list, and deletes its address and password.
 
 ## Autocomplete
 
@@ -77,7 +77,7 @@ To add your own, make a JSON file shaped like `python/src/text2sql/models.json` 
 ## If something isn't working
 
 - **"The model isn't running."** Check `text2sql.llamaServerPath`, or start llama-server yourself on port 8080.
-- **No Explain links or suggestions.** Set `text2sql.schemaPath`, or connect to Postgres.
+- **No Explain links or suggestions.** Choose a database in Explore first.
 - **No gray text.** Turn on `editor.inlineSuggest.enabled`. If Copilot is on, its suggestions can show up instead of ours.
 - **"Can't use the Postgres database."** Check that it's running, then click **Try again**.
 - **New tables don't show up.** For Postgres, pick the database again from the menu in Explore. Schema files reload when you save them.
@@ -90,7 +90,7 @@ Paths can be absolute or relative to the folder you have open.
 | Setting | Default | Meaning |
 |---|---|---|
 | `text2sql.pythonPath` | none | Your own Python, with the `text2sql` package installed. If empty, the one Setup installs is used |
-| `text2sql.schemaPath` | none | Your schema: a `.sql` file or a SQLite `.db` file |
+| `text2sql.schemaPath` | none | Only if you have no database to connect to: a `.sql` file with your `CREATE TABLE`s. A SQLite `.db` file works too |
 | `text2sql.dialect` | `postgres` | `postgres` or `sqlite`, for the queries in your code |
 | `text2sql.model` | `qwen2.5-coder-3b-sql` | The model |
 | `text2sql.modelsFile` | none | Your own models |

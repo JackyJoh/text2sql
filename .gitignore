@@ -2,4 +2,6 @@
 __pycache__/
 *.egg-info/
 vscode/text2sql/out/
+vscode/text2sql/python/
+*.vsix
 node_modules/

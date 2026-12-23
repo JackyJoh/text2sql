@@ -1,8 +1,14 @@
 {
   "name": "text2sql",
+  "publisher": "JackyJoh",
   "displayName": "text2sql",
   "description": "Ask your database questions, autocomplete SQL, and explain it, with a local model.",
   "version": "0.0.1",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JackyJoh/text2sql.git",
+    "directory": "vscode/text2sql"
+  },
   "engines": {
     "vscode": "^1.146.0"
   },
@@ -51,12 +57,21 @@
     ],
     "viewsContainers": {
       "activitybar": [
-        { "id": "text2sql", "title": "text2sql", "icon": "media/activity.svg" }
+        {
+          "id": "text2sql",
+          "title": "text2sql",
+          "icon": "media/activity.svg"
+        }
       ]
     },
     "views": {
       "text2sql": [
-        { "type": "webview", "id": "text2sql.explore", "name": "Explore", "icon": "media/activity.svg" }
+        {
+          "type": "webview",
+          "id": "text2sql.explore",
+          "name": "Explore",
+          "icon": "media/activity.svg"
+        }
       ]
     },
     "configuration": {
@@ -74,7 +89,10 @@
         },
         "text2sql.dialect": {
           "type": "string",
-          "enum": ["postgres", "sqlite"],
+          "enum": [
+            "postgres",
+            "sqlite"
+          ],
           "default": "postgres",
           "description": "The SQL dialect of the schema."
         },
@@ -128,15 +146,28 @@
         }
       ],
       "commandPalette": [
-        { "command": "text2sql.explainRange", "when": "false" },
-        { "command": "text2sql.insertComment", "when": "false" },
-        { "command": "text2sql.copy", "when": "false" },
-        { "command": "text2sql.clearExplore", "when": "false" }
+        {
+          "command": "text2sql.explainRange",
+          "when": "false"
+        },
+        {
+          "command": "text2sql.insertComment",
+          "when": "false"
+        },
+        {
+          "command": "text2sql.copy",
+          "when": "false"
+        },
+        {
+          "command": "text2sql.clearExplore",
+          "when": "false"
+        }
       ]
     }
   },
   "scripts": {
-    "vscode:prepublish": "npm run compile",
+    "vscode:prepublish": "npm run compile && node scripts/copy-python.mjs",
+    "package": "vsce package --out text2sql.vsix",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
@@ -149,6 +180,7 @@
     "@types/vscode": "^1.146.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.0.0",
+    "@vscode/vsce": "^4.1.1",
     "eslint": "^10.5.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.61.1"

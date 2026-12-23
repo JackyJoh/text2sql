@@ -181,7 +181,7 @@
 	function drawAnswer() {
 		const { database, model, run } = state;
 		// Only when it changed: drawing it again would scroll the rows back to the top.
-		const answer = JSON.stringify([run, database, state.problem, model?.status]);
+		const answer = JSON.stringify([run, database, state.problem, model?.status, state.databases]);
 		if (answer === drawnAnswer) { return; }
 		drawnAnswer = answer;
 		$('answer').replaceChildren(...(run?.error ? [] : drawModelProblem(model)), ...(run && !state.problem ? drawRun(run) : drawStart(database)));
@@ -201,7 +201,7 @@
 	/** @param {string} name @param {object} message */
 	function removeButton(name, message) {
 		const b = button('remove', () => vscode.postMessage(message), '×');
-		b.title = `Forget ${name} and its password`;
+		b.title = `Remove ${name} from this list`;
 		b.setAttribute('aria-label', b.title);
 		return b;
 	}
@@ -215,22 +215,32 @@
 		})));
 	}
 
-	/** @param {{current: string, file: string, postgres: {id: string, name: string, server: string}[]}} databases */
-	function drawDatabases({ current, file, postgres }) {
-		const name = current === 'file' ? file : postgres.find((p) => p.id === current)?.name;
-		const note = (/** @type {string} */ id, other = '') => id === current ? 'current' : other;
-		drawPicker('database', name || 'No database', 'Switch database', [
-			...(file ? [{ text: file, note: note('file'), message: { type: 'useDatabase', id: 'file' } }] : []),
-			...postgres.map(({ id, name, server }) => ({
-				text: name,
+	/** @typedef {{id: string, name: string, where: string, kind: string, saved: boolean}} Database */
+	/** @param {{current: string, all: Database[]}} databases */
+	function drawDatabases({ current, all }) {
+		drawPicker('database', all.find((d) => d.id === current)?.name ?? 'No database', 'Switch database', [
+			...all.map((d) => ({
+				text: d.name,
 				// Two called "shop": say where each one is.
-				note: note(id, postgres.some((p) => p.name === name && p.id !== id) ? server : ''),
-				message: { type: 'useDatabase', id },
-				remove: { type: 'forgetPostgres', id },
+				note: d.id === current ? 'current' : all.some((other) => other !== d && other.name === d.name) ? d.where : '',
+				message: { type: 'useDatabase', id: d.id },
+				remove: d.saved ? { type: 'forgetDatabase', id: d.id } : undefined,
 			})),
+			{ text: 'Open SQLite file…', message: { type: 'openFile' } },
 			{ text: 'Connect to Postgres…', message: { type: 'connectPostgres' } },
 		]);
 	}
+
+	/** No database yet: the ones we found, and how to add one. @param {Database[]} all */
+	function drawChooseDatabase(all) {
+		return [
+			el('div', 'muted', all.length ? 'Choose a database to ask about.' : 'Connect a database to ask questions about it.'),
+			...(all.length ? [el('div', '', ...all.map((d) => button('row', () => vscode.postMessage({ type: 'useDatabase', id: d.id }),
+				el('span', '', d.name), el('span', 'muted', d.where))))] : []),
+			el('div', 'links', openFile(), button('link', () => vscode.postMessage({ type: 'connectPostgres' }), 'Connect to Postgres…')),
+		];
+	}
+	const openFile = () => button('link', () => vscode.postMessage({ type: 'openFile' }), 'Open SQLite file…');
 
 	/** Nothing while it's running: that's how it should be. @param {any} model */
 	function drawModelProblem(model) {
@@ -241,16 +251,16 @@
 
 	/** Before the first question. @param {any} database */
 	function drawStart(database) {
-		const settings = () => button('link', () => vscode.postMessage({ type: 'openSettings' }), 'Open setting');
+		const { current: id, all } = state.databases;
+		if (!id && state.problem) { return drawChooseDatabase(all); }
 		if (state.problem) {
-			const id = state.databases.current;
-			return [message('error', state.problem, id === 'file' ? settings()
+			return [message('error', state.problem, id === 'file' ? button('link', () => vscode.postMessage({ type: 'openSettings' }), 'Open setting')
 				: button('link', () => vscode.postMessage({ type: 'useDatabase', id }), 'Try again'))];
 		}
 		if (!database) { return [el('div', 'muted', 'Starting…')]; }
 		const parts = [];
 		if (!database.name) {
-			parts.push(message('muted', 'This is only a schema, so there are no rows to show. Connect to Postgres above, or set the schema to a SQLite file.', settings()));
+			parts.push(message('muted', 'This is only a schema, so there are no rows to show.', openFile()));
 		}
 		if (database.examples.length) {
 			parts.push(el('div', '', el('h2', '', 'Examples'), ...database.examples.map((/** @type {string} */ text) =>

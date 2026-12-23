@@ -8,6 +8,7 @@
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as vscode from 'vscode';
+import { Databases } from './databases';
 import { SetupMessage, SetupPage } from './setup';
 
 export const EXPLORE_VIEW = 'text2sql.explore';   // these two ids are also in package.json
@@ -22,7 +23,7 @@ export const ASK_PROGRESS = 'text2sql/askProgress';
 const MAX_HISTORY = 20;          // my pick
 const CHECK_MODEL_MS = 5000;     // my pick: how often to look for a llama-server that isn't there yet
 
-interface Database { name: string | null; dialect: string; examples: string[] }
+interface DatabaseInfo { name: string | null; dialect: string; examples: string[] }
 interface Answer { sql: string; problem: string; cutOff: boolean; tokens: number; tokPerSec: number }
 interface Result { columns: string[]; rows: (string | number | null)[][]; more: boolean; seconds: number; error: string; blocked: boolean }
 
@@ -51,26 +52,9 @@ export interface Backend {
 	modelNames(): Promise<string[]>;
 	recommendedModel(): string;
 	setModel(name: string): Promise<void>;
-	databases(): Databases;
-	useDatabase(id: string): void;      // also reconnects, if it's the current one
-	connectPostgres(): void;            // asks for the address
-	forgetPostgres(id: string): void;
+	databases: Databases;
 	setup(message: SetupMessage): void;   // a click on the setup page
 	needsDownload(model: string): boolean;
-}
-
-// What the menu at the top of the page offers.
-export interface Databases {
-	current: string;           // a Postgres database's id, or 'file' for the schema file
-	file: string;              // the name of the schema file, '' if none is set
-	postgres: SavedPostgres[];
-}
-
-// A Postgres database the user connected to before. No password: that's in the secret storage.
-export interface SavedPostgres {
-	id: string;       // "me@localhost:5432/shop"
-	name: string;     // "shop"
-	server: string;   // "me@localhost:5432"
 }
 
 type FromPage =
@@ -81,15 +65,16 @@ type FromPage =
 	| { type: 'copy'; text: string }
 	| { type: 'openSettings' }
 	| { type: 'useDatabase'; id: string }
+	| { type: 'openFile' }
 	| { type: 'connectPostgres' }
-	| { type: 'forgetPostgres'; id: string }
+	| { type: 'forgetDatabase'; id: string }
 	| SetupMessage;
 
 export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 	private pages = new Set<vscode.Webview>();
 	private tab?: vscode.WebviewPanel;
-	private database?: Database;
-	private problem = '';                  // why there's no database info, e.g. no schema set
+	private database?: DatabaseInfo;
+	private problem = '';                  // why there's no database info, e.g. there's none
 	private model?: ModelStatus;
 	private models: string[] = [];
 	private run?: Run;
@@ -153,9 +138,10 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 			case 'setModel': this.backend.setModel(message.name); break;
 			case 'copy': vscode.env.clipboard.writeText(message.text); break;
 			case 'openSettings': vscode.commands.executeCommand('workbench.action.openSettings', 'text2sql.schemaPath'); break;
-			case 'useDatabase': this.backend.useDatabase(message.id); break;
-			case 'connectPostgres': this.backend.connectPostgres(); break;
-			case 'forgetPostgres': this.backend.forgetPostgres(message.id); break;
+			case 'useDatabase': this.backend.databases.use(message.id); break;
+			case 'openFile': this.backend.databases.openFile(); break;
+			case 'connectPostgres': this.backend.databases.connectPostgres(); break;
+			case 'forgetDatabase': this.backend.databases.forget(message.id); break;
 			case 'setup': this.backend.setup(message); break;
 		}
 	}
@@ -168,7 +154,7 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 		const state = {
 			setup: this.setup,
 			database: this.database,
-			databases: this.backend.databases(),
+			databases: this.backend.databases.menu(),
 			problem: this.problem,
 			model: this.model,
 			models: this.models.map((name) => ({
@@ -197,9 +183,10 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 			this.show();
 		}
 		this.updateModel();
+		this.backend.databases.find().then(() => this.show());
 		this.backend.modelNames().then((names) => { this.models = names; this.show(); }, () => { /* Choose Model reports this */ });
 		try {
-			this.database = await this.backend.request<Database>(DATABASE, {});
+			this.database = await this.backend.request<DatabaseInfo>(DATABASE, {});
 			this.problem = '';
 		} catch (e) {
 			this.database = undefined;
