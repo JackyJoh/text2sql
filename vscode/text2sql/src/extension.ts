@@ -205,7 +205,9 @@ async function requestExplanation(editor: vscode.TextEditor): Promise<{ text: st
 		path: editor.document.uri.fsPath,
 	});
 	const seconds = (performance.now() - t0) / 1000;   // everything the user waited for
-	const stats = `${await label} · ${seconds.toFixed(1)} s · ${result.tokens} tok · ${Math.round(result.tokPerSec)} tok/s`;
+	// Don't let the model-name lookup hold up the answer: after 2 s (my pick), show the setting instead.
+	const name = await Promise.race([label, new Promise<string>((done) => setTimeout(() => done(settings.model), 2000))]);
+	const stats = `${name} · ${seconds.toFixed(1)} s · ${result.tokens} tok · ${Math.round(result.tokPerSec)} tok/s`;
 	return { text: result.text, stats };
 }
 
