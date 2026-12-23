@@ -3,6 +3,7 @@
 // highlighted SQL, and shows the answer in a hover box at the cursor.
 
 import * as fs from 'fs';
+import * as http from 'http';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { LanguageClient, ServerOptions } from 'vscode-languageclient/node';
@@ -140,14 +141,29 @@ function watchSchema() {
 // llama-server doesn't answer, use the model name from the settings instead.
 async function modelLabel(s: Settings): Promise<string> {
 	try {
-		const res = await fetch(`${s.serverUrl.replace(/\/+$/, '')}/props`, { signal: AbortSignal.timeout(1500) });
-		const props = await res.json() as { model_path?: string };
+		const props = JSON.parse(await httpGet(`${s.serverUrl.replace(/\/+$/, '')}/props`, 1500)) as { model_path?: string };
 		// model_path is a file path like "..\models\qwen_lora-Q8_0.gguf"; keep just the name.
 		const name = (props.model_path ?? '').split(/[\\/]/).pop()!.replace(/\.gguf$/i, '');
 		return name || s.model;
 	} catch {
 		return s.model;
 	}
+}
+
+// GET a URL and return the body. Node's own http, not fetch: VS Code swaps in its own fetch for
+// extensions, and that one never answered llama-server's /props (it hung, ignoring the timeout).
+function httpGet(url: string, timeoutMs: number): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const req = http.get(url, (res) => {
+			let body = '';
+			res.setEncoding('utf8');
+			res.on('data', (chunk) => { body += chunk; });
+			res.on('end', () => resolve(body));
+			res.on('error', reject);
+		});
+		req.setTimeout(timeoutMs, () => req.destroy(new Error('timed out')));
+		req.on('error', reject);
+	});
 }
 
 // The server's reply to text2sql/explain (see handle_explain in lsp.py).
@@ -205,7 +221,8 @@ async function requestExplanation(editor: vscode.TextEditor): Promise<{ text: st
 		path: editor.document.uri.fsPath,
 	});
 	const seconds = (performance.now() - t0) / 1000;   // everything the user waited for
-	// Don't let the model-name lookup hold up the answer: after 2 s (my pick), show the setting instead.
+	// A backstop, so the model-name lookup can never hold up the answer: after 2 s (my pick), show
+	// the setting instead. It shouldn't come to this; the lookup has its own 1.5 s timeout.
 	const name = await Promise.race([label, new Promise<string>((done) => setTimeout(() => done(settings.model), 2000))]);
 	const stats = `${name} · ${seconds.toFixed(1)} s · ${result.tokens} tok · ${Math.round(result.tokPerSec)} tok/s`;
 	return { text: result.text, stats };
