@@ -2,6 +2,10 @@
 
     find_sql(text, language) -> [SqlQuery(sql, start, end), ...]   in file order
 
+Autocomplete uses the same pieces to find the one query being typed (last section):
+
+    sql_at(text, language, cursor) -> SqlAtCursor(before, after), or None
+
 The work happens in three steps:
 
 1. Find strings (find_chunks). A "chunk" is a piece of the file that might hold SQL: the inside
@@ -108,6 +112,20 @@ class Positions:
         line = bisect.bisect_right(self.line_starts, index) - 1
         before = self.text[self.line_starts[line]:index]
         return (line, utf16_length(before))
+
+    def index(self, position: Position) -> int:
+        """(line, UTF-16 character) -> code point index. Past the end of a line or of the text
+        gives the end of it."""
+        line, character = position
+        if line >= len(self.line_starts):
+            return len(self.text)
+        start = self.line_starts[line]
+        end = self.line_starts[line + 1] if line + 1 < len(self.line_starts) else len(self.text)
+        i = start
+        while i < end and character > 0 and self.text[i] not in "\r\n":
+            character -= utf16_length(self.text[i])
+            i += 1
+        return i
 
 
 def encode(text: str) -> bytes:
@@ -447,13 +465,14 @@ def check_statement(statement: str) -> bool:
 # the list". Kept short on purpose: "a", "to", "for", "with" are real SQL keywords or common
 # table aliases (FROM orders a), so they are not on it.
 ENGLISH_WORDS = {"your", "my", "our", "their", "the", "these", "those", "his", "her"}
-QUOTED = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|`[^`]*`")   # string literals and quoted names
+# String literals, quoted names, and comments (which are allowed to be English).
+QUOTED_OR_COMMENT = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|`[^`]*`|--[^\r\n]*|/\*.*?\*/", re.DOTALL)
 
 
 def has_english_words(statement: str) -> bool:
     """The guard against English for every statement type (DELETE, UPDATE, INSERT, SELECT...):
-    true if a word outside quotes is one of ENGLISH_WORDS."""
-    words = FIRST_WORD.findall(QUOTED.sub(" ", statement))
+    true if a word outside quotes and comments is one of ENGLISH_WORDS."""
+    words = FIRST_WORD.findall(QUOTED_OR_COMMENT.sub(" ", statement))
     return any(word.lower() in ENGLISH_WORDS for word in words)
 
 
@@ -495,3 +514,146 @@ def is_bare_word(item: dict) -> bool:
         return False   # *, t.*, ...
     identifier = expr.get("Identifier") if isinstance(expr, dict) else None
     return identifier is not None and identifier.get("quote_style") is None
+
+
+# ---------------------------------------------------------------------------------------------
+# Autocomplete: the query at the cursor
+# ---------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SqlAtCursor:
+    """The query being typed, cut in two at the cursor. Text is as written in the file."""
+    before: str   # "SELECT name FROM customers WHERE "
+    after: str    # what the query already has after the cursor, often ""
+    # The same places in the file, as code point indexes, for getting the code around the query:
+    start: int    # where before starts
+    cursor: int
+    end: int      # where after ends
+    # before and after with {x} and escapes made neutral (see Chunk.masked), for SQL tools:
+    masked_before: str
+    masked_after: str
+    quote: str    # what closes the string it's in: ", ', """, ''' or `. "" in a .sql file
+
+
+def sql_at(text: str, language: str, cursor: Position) -> SqlAtCursor | None:
+    """The query the cursor is in, or None if it isn't in one.
+
+    Half-typed SQL usually doesn't parse, so unlike find_sql this doesn't check that it does.
+    The query only has to start with a SQL word and pass the guards against English. A string
+    with no closing quote isn't found: tree-sitter doesn't see it as a string, and editors
+    add the closing quote themselves.
+    """
+    positions = Positions(text)
+    index = positions.index(cursor)
+    chunk, at = None, None
+    for c in find_chunks(text, language, positions):
+        i = offset_in_chunk(c, index)
+        if i is not None:
+            chunk, at = c, i   # keep the last: a string inside an f-string's {} comes after it
+    if chunk is None or in_interpolation(chunk, at):
+        return None
+
+    span = statement_at(chunk.masked, at, split_blank_lines=language == "sql")
+    if span is None:
+        return None
+    start, end = span
+    statement = chunk.masked[start:end]
+    first = FIRST_WORD.match(statement)
+    if not first or first.group().upper() not in SQL_FIRST_WORDS or at < start + first.end():
+        return None
+    # "Select an option": in code, a capitalized first word is English. SQL is SELECT or select.
+    if language != "sql" and first.group().istitle():
+        return None
+    if has_english_words(statement):
+        return None
+    return SqlAtCursor(before=chunk.text[start:at], after=chunk.text[at:end],
+                       start=chunk.file_start(start), cursor=index, end=max(chunk.file_end(end), index),
+                       masked_before=chunk.masked[start:at], masked_after=chunk.masked[at:end],
+                       quote="" if language == "sql" else closing_quote(text, chunk))
+
+
+def closing_quote(text: str, chunk: Chunk) -> str:
+    """What comes right after the chunk in the file."""
+    end = chunk.file_end(len(chunk.text))
+    return text[end:end + 3] if text[end:end + 3] in ('"""', "'''") else text[end:end + 1]
+
+
+def offset_in_chunk(chunk: Chunk, index: int) -> int | None:
+    """Where a place in the file is in chunk.text, or None if it's outside. Right before the
+    closing quote counts as inside."""
+    if chunk.file_index is None:
+        i = index - chunk.start
+        return i if 0 <= i <= len(chunk.text) else None
+    i = bisect.bisect_left(chunk.file_index, index)
+    if i < len(chunk.text) and chunk.file_index[i] == index:
+        return i
+    if i > 0 and chunk.file_index[i - 1] + 1 == index:   # right after a part's last character
+        return i
+    return None
+
+
+def in_interpolation(chunk: Chunk, at: int) -> bool:
+    """True inside {x} or ${x}: that's code, not SQL."""
+    return any(m.start() < at < m.end() and chunk.text[m.start()] in "{$"
+               for m in re.finditer(r"_x+", chunk.masked))
+
+
+def statement_at(sql: str, at: int, split_blank_lines: bool) -> tuple[int, int] | None:
+    """(start, end) of the statement the cursor is in. None if it's between statements or in a
+    comment. end is at least the cursor, so the space in "WHERE " isn't lost."""
+    spans = [span for span in split_statements(sql) if span[0] < at]
+    if not spans:
+        return None
+    start, end = spans[-1]
+
+    # Walk the tokens up to the cursor, to see if a ";" or a comment is in the way.
+    pos = start
+    while pos < at:
+        m = TOKEN.match(sql, pos)
+        kind, token_end = m.lastgroup, m.end()
+        if kind == "block_comment":
+            token_end = end_of_block_comment(sql, pos)
+            if at < token_end:
+                return None
+        elif kind == "dollar":
+            closing = sql.find(m.group(), token_end)
+            token_end = len(sql) if closing == -1 else closing + len(m.group())
+        elif kind == "line_comment" and at <= token_end:
+            return None
+        elif kind == "semicolon" and pos >= end:
+            return None
+        pos = token_end
+
+    if split_blank_lines:
+        start, end = cut_at_blank_lines(sql, start, end, at)
+    return start, max(end, at)
+
+
+# A blank line, then maybe comments, then a word that starts a query.
+NEXT_QUERY = re.compile(r"""
+    \r?\n [ \t]* \r?\n (?: \s | --[^\r\n]* )*
+    (?= (?: SELECT | WITH | INSERT | UPDATE | DELETE | CREATE | ALTER | DROP ) \b )
+""", re.VERBOSE | re.IGNORECASE)
+# After these, a SELECT further down can still be the same query.
+CONTINUES = re.compile(r"\s*(WITH|INSERT|CREATE|EXPLAIN)\b|.*\b(UNION|ALL|INTERSECT|EXCEPT|AS)\s*$",
+                       re.IGNORECASE | re.DOTALL)
+
+
+def cut_at_blank_lines(sql: str, start: int, end: int, at: int) -> tuple[int, int]:
+    """In a .sql file, a query being typed has no ";" yet, so it would run into the next one:
+
+        SELECT name FROM |
+
+        SELECT country FROM customers;
+
+    So a blank line followed by a new query ends it too, unless it's clearly one query (inside
+    parentheses, after WITH, after UNION)."""
+    for m in NEXT_QUERY.finditer(sql, start, end):
+        so_far = sql[start:m.start()]
+        if CONTINUES.match(so_far) or so_far.count("(") > so_far.count(")"):
+            continue
+        if m.end() < at:
+            start = m.end()
+        else:
+            return start, m.start()
+    return start, end

@@ -21,7 +21,7 @@ LSP (Language Server Protocol) is the standard way editors talk to language tool
 ## Undecided
 
 - **Install.** How the user gets the Python package, llama-server, and the model file. The current leaning is that the extension installs them.
-- **More settings.** A custom models file (`--models-file`), and picking up the Python extension's interpreter.
+- **More settings.** Picking up the Python extension's interpreter.
 
 ## What exists and what's new
 
@@ -32,7 +32,7 @@ LSP (Language Server Protocol) is the standard way editors talk to language tool
 | Right-click "Explain" and the hover box | Done |
 | Settings | Done |
 | Spotting SQL inside Python and TypeScript strings, with an Explain lens above each query | Done; the finding happens in the Python server (`detect.py`) |
-| Showing gray autocomplete suggestions | New |
+| Showing gray autocomplete suggestions | Done |
 
 ## Setup
 
@@ -65,7 +65,9 @@ Paths can be absolute or relative to the workspace folder. A bare command like `
 | `text2sql.pythonPath` | `python` | Python with the `text2sql` package installed |
 | `text2sql.schemaPath` | none | The schema: a `.sql` file or a SQLite `.db` file |
 | `text2sql.dialect` | `postgres` | `postgres` or `sqlite` |
-| `text2sql.model` | `qwen2.5-coder-3b-sql` | A model name in `models.json`; must match what llama-server has loaded |
+| `text2sql.model` | `qwen2.5-coder-3b-sql` | The model; pick it with **Choose model** (also in Ctrl+Shift+P). If you start llama-server yourself, it must match what you loaded |
+| `text2sql.modelsFile` | none | The user's own models: a JSON file shaped like `models.json`, added to that list. For our models it can hold just the `path` to a file you already have |
+| `text2sql.llamaServerPath` | none | The llama-server program. If set, the extension runs it with the chosen model; if not, start it yourself |
 | `text2sql.serverUrl` | `http://127.0.0.1:8080` | Where llama-server listens |
 
 ## Layout
@@ -73,7 +75,7 @@ Paths can be absolute or relative to the workspace folder. A bare command like `
 ```
 vscode/text2sql/
   package.json        commands, the right-click menu entry, the settings, and which files wake the extension
-  src/extension.ts    everything: starting the server, the request, the lens click, the hover
+  src/extension.ts    everything: starting the server, the requests, the lens click, the hover, the gray text
   media/              the logo
   out/                compiled JavaScript (not committed)
 ```

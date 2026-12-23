@@ -42,10 +42,10 @@ Names in these sketches aren't final.
 | Finding SQL in Python, TypeScript, and .sql files (`find_sql()`), and an Explain lens above each query | Done |
 | Schema from a SQLite file or a `.sql` file | Done |
 | Schema from live Postgres, and from DDL in code | New |
-| Starting llama-server automatically | New; started by hand for now |
+| Starting llama-server (`serve.py`), used by the extension | Done; installing llama.cpp is still by hand |
 | Testing suggestions on the database | New |
 | `sql()` and the lockfile | New |
-| Autocomplete | New |
+| Autocomplete in the server: `complete()` and the `text2sql/complete` request | Done. Suggestions are cut to one clause and checked against the schema, not on the database |
 
 ## Setup
 
@@ -92,9 +92,13 @@ python/
     config.py, models.json   each model's markers and context length
     schema.py             SQLite schema in the compact format
     model.py              calls to llama-server
+    serve.py              runs llama-server for the extension, and stops it when VS Code goes away
     explain.py            explain()
-    detect.py             find_sql(): where the SQL is in a file (tree-sitter, a splitter, sqloxide)
-    lsp.py                the LSP server: the explain request and the Explain lenses
+    complete.py           complete(): autocomplete at the cursor
+    tidy.py               shortens a suggestion to one clause, and hides it if it's broken
+    detect.py             find_sql(): where the SQL is in a file (tree-sitter, a splitter, sqloxide);
+                          sql_at(): the query at the cursor
+    lsp.py                the LSP server: the explain and complete requests, and the Explain lenses
   tests/                  fake_server.py stands in for llama-server
     detect_cases/         ~190 cases for find_sql(), written before the code; see its README.md
 ```

@@ -127,7 +127,7 @@ The prompt code came over from `text2sql-model/src/wrapper/` into `python/src/te
 ### Open
 
 - **The logo** in the hover is drawn for dark themes, and error hovers don't show it.
-- **llama-server** is started by hand.
+- **llama-server** has to be installed by hand; the extension runs it once `text2sql.llamaServerPath` is set.
 - **Detection gaps** we chose to leave: no lens on PRAGMA or VACUUM, and Postgres `BEGIN ATOMIC` function bodies get split.
 - **F5 sometimes fails once:** the test window opens and closes, and the second F5 works. Probably the previous window still closing; not confirmed.
 

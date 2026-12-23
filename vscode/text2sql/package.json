@@ -26,6 +26,10 @@
         "title": "text2sql: Explain Query"
       },
       {
+        "command": "text2sql.chooseModel",
+        "title": "text2sql: Choose Model"
+      },
+      {
         "command": "text2sql.insertComment",
         "title": "Insert as Comment"
       },
@@ -56,7 +60,17 @@
         "text2sql.model": {
           "type": "string",
           "default": "qwen2.5-coder-3b-sql",
-          "description": "The model config name in models.json. Must match the model llama-server has loaded."
+          "markdownDescription": "[Choose model](command:text2sql.chooseModel). If you start llama-server yourself, it must match the model you loaded."
+        },
+        "text2sql.modelsFile": {
+          "type": "string",
+          "default": "",
+          "description": "Your own models: a JSON file in the same format as models.json in the text2sql Python package. They're added to the model list. Absolute, or relative to the workspace folder."
+        },
+        "text2sql.llamaServerPath": {
+          "type": "string",
+          "default": "",
+          "description": "The llama-server program from llama.cpp. If set, the extension runs it with the chosen model. If empty, start it yourself. A command name, an absolute path, or a path relative to the workspace folder."
         },
         "text2sql.serverUrl": {
           "type": "string",

@@ -240,3 +240,8 @@ def test_large_python_file_is_fast():
     seconds = time.perf_counter() - t0
     assert len(queries) == 500
     assert seconds < 1.0
+
+
+def test_english_in_a_comment_does_not_hide_the_query():
+    sql = "SELECT name -- the name\nFROM t"
+    assert [q.sql for q in find_sql(sql, "sql")] == [sql]

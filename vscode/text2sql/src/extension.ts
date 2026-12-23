@@ -1,16 +1,31 @@
 // The text2sql extension: a thin client for the Python language server in python/.
-// All prompt and model work happens in Python; this file starts the server, sends it the
-// highlighted SQL, and shows the answer in a hover box at the cursor.
+// All prompt and model work happens in Python; this file starts the server and shows its answers:
+// an explanation of the highlighted SQL in a hover box, and autocomplete as gray text while typing.
 
+import { ChildProcess, execFile, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
+import * as readline from 'readline';
 import * as vscode from 'vscode';
 import { LanguageClient, ServerOptions } from 'vscode-languageclient/node';
 
 // Must match EXPLAIN in python/src/text2sql/lsp.py. (The server can also stream progress, but
 // a hover can't show it: every update re-runs VS Code's hover fade-in.)
 const EXPLAIN = 'text2sql/explain';
+const COMPLETE = 'text2sql/complete';   // same name in lsp.py
+
+// How long typing must pause before we ask for a suggestion. My pick; lower feels faster but
+// sends the model more requests that are dropped.
+const TYPING_PAUSE_MS = 300;
+
+// The files we work in: the client tells the server about these (open, edit, close), and only
+// these get suggestions.
+const FILES = [
+	{ scheme: 'file', language: 'python' },
+	{ scheme: 'file', language: 'typescript' },
+	{ scheme: 'file', language: 'sql' },
+];
 
 let client: LanguageClient | undefined;
 let started: Promise<void> = Promise.resolve();   // the latest start; restarts queue behind it
@@ -18,6 +33,8 @@ let problem: string | undefined;                  // why the server isn't runnin
 let output: vscode.LogOutputChannel;
 let schemaWatcher: vscode.FileSystemWatcher | undefined;
 let hover: HoverExplanation | undefined;
+let llama: LlamaServer | undefined;
+let lastSuggestError: string | undefined;         // so a repeated autocomplete problem is logged once
 
 // Runs the first time a text2sql command is used, or a Python, TypeScript or SQL file opens
 // (see activationEvents in package.json), so the lenses show up without a command first.
@@ -28,23 +45,30 @@ export function activate(context: vscode.ExtensionContext) {
 	started = beginServer();   // the LSP handshake (initialize), in the background
 	started.catch(() => { /* shown in the hover on the next Explain */ });
 	watchSchema();
+	llama = new LlamaServer();
+	llama.update();
 
 	context.subscriptions.push(
 		output,
 		hover,
+		llama,
 		{ dispose: () => schemaWatcher?.dispose() },
 		vscode.workspace.onDidChangeConfiguration((e) => {
 			if (e.affectsConfiguration('text2sql')) {
 				restartServer('settings changed');
 				watchSchema();   // schemaPath may have changed
+				llama!.update();   // so may the model
 			}
 		}),
 		vscode.commands.registerCommand('text2sql.explainSelection', explainSelection),
 		// The server's "Explain" lenses (above each SQL query) run this when clicked.
 		vscode.commands.registerCommand('text2sql.explainRange', explainRange),
+		vscode.commands.registerCommand('text2sql.chooseModel', chooseModel),
 		// The hover's links. There is only ever one explanation open, so they take no argument.
 		vscode.commands.registerCommand('text2sql.insertComment', () => hover!.insertAsComment()),
 		vscode.commands.registerCommand('text2sql.copy', () => hover!.copy()),
+		// VS Code calls this after every keystroke, draws the gray text, and handles Tab.
+		vscode.languages.registerInlineCompletionItemProvider(FILES, { provideInlineCompletionItems: suggest }),
 	);
 }
 
@@ -53,6 +77,8 @@ interface Settings {
 	schemaPath: string;   // '' if unset
 	dialect: string;
 	model: string;
+	modelsFile: string;   // '' if unset
+	llamaServerPath: string;   // '' if unset: the user starts llama-server
 	serverUrl: string;
 }
 
@@ -64,6 +90,8 @@ function readSettings(): Settings {
 		schemaPath: resolvePath(get('schemaPath'), false),
 		dialect: get('dialect'),
 		model: get('model'),
+		modelsFile: resolvePath(get('modelsFile'), false),
+		llamaServerPath: resolvePath(get('llamaServerPath'), true),
 		serverUrl: get('serverUrl'),
 	};
 }
@@ -93,17 +121,14 @@ async function beginServer(): Promise<void> {
 	// How to start the server: the client runs this command and talks to it over stdin/stdout.
 	const server: ServerOptions = {
 		command: s.pythonPath,
-		args: ['-m', 'text2sql.lsp', '--schema', s.schemaPath, '--dialect', s.dialect, '--model', s.model, '--url', s.serverUrl],
+		args: ['-m', 'text2sql.lsp', '--schema', s.schemaPath, '--dialect', s.dialect, '--model', s.model, '--url', s.serverUrl,
+			...modelsFileArgs(s)],
 	};
 	client = new LanguageClient('text2sql', 'text2sql', server, {
 		outputChannel: output,
-		// The files the client tells the server about (open, edit, close). The server needs
-		// their text to find the SQL in them for the "Explain" lenses.
-		documentSelector: [
-			{ scheme: 'file', language: 'python' },
-			{ scheme: 'file', language: 'typescript' },
-			{ scheme: 'file', language: 'sql' },
-		],
+		// The server needs these files' text to find the SQL in them, for the "Explain" lenses
+		// and for autocomplete.
+		documentSelector: FILES,
 	});
 	await client.start();
 }
@@ -137,6 +162,152 @@ function watchSchema() {
 	schemaWatcher.onDidDelete(restart);
 }
 
+function modelsFileArgs(s: Settings): string[] {
+	return s.modelsFile ? ['--models-file', s.modelsFile] : [];
+}
+
+// "text2sql: Choose Model": a list of the shipped models and the user's own. A Settings page
+// dropdown can't do this, because its choices are fixed in package.json.
+async function chooseModel() {
+	const s = readSettings();
+	let names: string[];
+	try {
+		names = await modelNames(s);
+	} catch (e) {
+		vscode.window.showErrorMessage(`text2sql: ${e instanceof Error ? e.message : String(e)}`);
+		return;
+	}
+	const items = names.map((name) => ({ label: name, description: name === s.model ? 'current' : undefined }));
+	const picked = await vscode.window.showQuickPick(items, {
+		title: 'Choose a model',
+		placeHolder: s.llamaServerPath ? undefined : 'Must match the model llama-server has loaded',
+	});
+	if (!picked) { return; }
+	if (picked.label === s.model) {
+		llama!.update();   // nothing to save, but if it failed to start, this tries again
+		return;
+	}
+	// Save it where it's set now, or the old value there would win: the workspace's settings, or
+	// else the user's. Saving restarts the server (onDidChangeConfiguration).
+	const config = vscode.workspace.getConfiguration('text2sql');
+	const inWorkspace = config.inspect('model')?.workspaceValue !== undefined;
+	await config.update('model', picked.label, inWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
+}
+
+// Ask Python for the names (config.py prints them). Not the language server: it isn't running
+// when no schema is set, or when the current model's name is wrong.
+function modelNames(s: Settings): Promise<string[]> {
+	return new Promise((resolve, reject) => {
+		execFile(s.pythonPath, ['-m', 'text2sql.config', ...modelsFileArgs(s)], { timeout: 10_000 }, (error, stdout, stderr) => {
+			if (error) {
+				// The last line of stderr says what went wrong; there's none if Python didn't start.
+				reject(new Error(stderr.trim().split(/\r?\n/).pop() || error.message));
+				return;
+			}
+			try { resolve(JSON.parse(stdout) as string[]); } catch (e) { reject(e); }
+		});
+	});
+}
+
+// What serve.py prints, one JSON line per change.
+interface LlamaState {
+	state: 'starting' | 'ready' | 'in_use' | 'failed';
+	download?: boolean;
+	model?: string | null;
+	matches?: boolean | null;
+	message?: string;
+}
+
+// Runs llama-server with the chosen model, if text2sql.llamaServerPath is set. The work is in
+// serve.py; this starts it, stops it (by closing its stdin), and shows what it says.
+class LlamaServer implements vscode.Disposable {
+	private child?: ChildProcess;
+	private running = '';                              // the command line child was started with
+	private queue: Promise<void> = Promise.resolve();   // one start or stop at a time
+	private status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
+	private log = vscode.window.createOutputChannel('text2sql: llama-server');
+	loading = false;
+
+	// Make what's running match the settings. Does nothing if it already does.
+	update() {
+		this.queue = this.queue.then(async () => {
+			const s = readSettings();
+			const args = ['-m', 'text2sql.serve', '--llama-server', s.llamaServerPath, '--model', s.model, '--url', s.serverUrl,
+				...modelsFileArgs(s)];
+			const wanted = s.llamaServerPath ? JSON.stringify([s.pythonPath, ...args]) : '';
+			if (this.child && this.running === wanted) { return; }
+			await this.stopChild();
+			if (wanted) {
+				this.running = wanted;
+				this.start(s, args);
+			}
+		});
+	}
+
+	private start(s: Settings, args: string[]) {
+		const child = spawn(s.pythonPath, args, { windowsHide: true });
+		this.child = child;
+		const ended = () => {
+			if (this.child === child) {
+				this.child = undefined;
+				this.setLoading(false);
+			}
+		};
+		child.on('error', (e) => { ended(); this.showProblem(`can't run ${s.pythonPath}: ${e.message}`); });
+		child.on('exit', ended);
+		child.stderr.on('data', (data) => this.log.append(String(data)));
+		readline.createInterface({ input: child.stdout }).on('line', (line) => {
+			if (this.child !== child && this.child) { return; }   // from one we already replaced
+			try { this.show(JSON.parse(line) as LlamaState, s.model); } catch { this.log.appendLine(line); }
+		});
+	}
+
+	private show(now: LlamaState, model: string) {
+		this.setLoading(now.state === 'starting', now.download
+			? `$(loading~spin) text2sql: loading ${model} (the first time, it downloads)`
+			: `$(loading~spin) text2sql: loading ${model}`);
+		if (now.state === 'failed') { this.showProblem(now.message ?? 'llama-server failed'); }
+		if (now.state === 'in_use' && now.matches === false) {
+			vscode.window.showWarningMessage(`text2sql: llama-server is already running with ${now.model}, not ${model}. `
+				+ 'Stop it, then choose the model again.');
+		}
+	}
+
+	private setLoading(loading: boolean, text = '') {
+		this.loading = loading;
+		this.status.text = text;
+		if (loading) { this.status.show(); } else { this.status.hide(); }
+	}
+
+	private async showProblem(message: string) {
+		const open = 'Show Output';
+		if (await vscode.window.showErrorMessage(`text2sql: ${message}`, open) === open) { this.log.show(); }
+	}
+
+	// Closing stdin tells serve.py to stop llama-server. Wait for it, so the port is free again.
+	private async stopChild() {
+		const child = this.child;
+		if (!child) { return; }
+		this.child = undefined;
+		this.setLoading(false);
+		if (child.exitCode !== null || child.pid === undefined) { return; }
+		const exited = new Promise((done) => child.once('exit', done));
+		child.stdin?.end();
+		await exited;
+	}
+
+	stop(): Promise<void> {
+		this.queue = this.queue.then(() => this.stopChild());
+		return this.queue;
+	}
+
+	dispose() {
+		this.child?.stdin?.end();   // in case deactivate didn't get to it
+		this.status.dispose();
+		this.log.dispose();
+	}
+}
+
 // The name of the model llama-server has loaded, e.g. "qwen_lora-Q8_0". Never throws: if
 // llama-server doesn't answer, use the model name from the settings instead.
 async function modelLabel(s: Settings): Promise<string> {
@@ -166,8 +337,39 @@ function httpGet(url: string, timeoutMs: number): Promise<string> {
 	});
 }
 
-// The server's reply to text2sql/explain (see handle_explain in lsp.py).
-interface ExplainResult {
+// Autocomplete: the gray text for the cursor's position, or nothing. VS Code cancels the token
+// when the user types on: then we don't ask, or we drop the answer.
+async function suggest(doc: vscode.TextDocument, pos: vscode.Position, context: vscode.InlineCompletionContext,
+	token: vscode.CancellationToken): Promise<vscode.InlineCompletionItem[]> {
+	// Automatic: wait for a pause in typing. Asked for by the user (Trigger Inline Suggestion): don't.
+	if (context.triggerKind === vscode.InlineCompletionTriggerKind.Automatic) {
+		await new Promise((done) => setTimeout(done, TYPING_PAUSE_MS));
+	}
+	if (token.isCancellationRequested || llama!.loading) { return []; }
+	try {
+		await started;
+		if (problem || !client) { throw new Error(problem ?? 'The server is not running.'); }
+		const result = await client.sendRequest<ModelResult | null>(COMPLETE, {
+			uri: doc.uri.toString(),
+			position: { line: pos.line, character: pos.character },
+		}, token);
+		lastSuggestError = undefined;
+		// null: the cursor isn't in SQL.
+		if (!result || !result.text.trim() || token.isCancellationRequested) { return []; }
+		return [new vscode.InlineCompletionItem(result.text, new vscode.Range(pos, pos))];
+	} catch (e) {
+		// No popup: it would interrupt typing. The Output panel gets each new problem once.
+		const message = e instanceof Error ? e.message : String(e);
+		if (!token.isCancellationRequested && message !== lastSuggestError) {
+			output.warn(`No suggestion: ${message}`);
+			lastSuggestError = message;
+		}
+		return [];
+	}
+}
+
+// The server's reply to text2sql/explain and text2sql/complete (see reply in lsp.py).
+interface ModelResult {
 	text: string;
 	tokens: number;      // tokens the model wrote
 	tokPerSec: number;   // the model's writing speed, from llama-server
@@ -213,10 +415,11 @@ async function explainRange(uri: string, range: LspRange) {
 async function requestExplanation(editor: vscode.TextEditor): Promise<{ text: string; stats: string }> {
 	const t0 = performance.now();
 	const settings = readSettings();
+	if (llama!.loading) { throw new Error('The model is still loading. Try again in a moment.'); }
 	const label = modelLabel(settings);   // asked alongside the explain request
 	await started;   // throws if the server failed to start; that message reaches the hover
 	if (problem || !client) { throw new Error(problem ?? 'The server is not running.'); }
-	const result = await client.sendRequest<ExplainResult>(EXPLAIN, {
+	const result = await client.sendRequest<ModelResult>(EXPLAIN, {
 		sql: editor.document.getText(editor.selection),
 		path: editor.document.uri.fsPath,
 	});
@@ -358,8 +561,9 @@ function narrow(text: string, width = HOVER_LINE_CHARS): string {
 	return lines.map(escapeMarkdown).join('\\\n');   // backslash at line end = line break
 }
 
-// Runs when VS Code shuts the extension down: stop the Python server with it.
+// Runs when VS Code shuts the extension down: stop llama-server and the Python server with it.
 export async function deactivate() {
+	await llama?.stop();
 	try { await started; } catch { /* nothing running */ }
 	try { await client?.stop(); } catch { /* it never fully started */ }
 }

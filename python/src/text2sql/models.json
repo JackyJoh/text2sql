@@ -1,5 +1,6 @@
 {
   "qwen2.5-coder-3b-sql": {
+    "hf": "JackyJoh/Qwen2.5-Coder-3B-SQL:Q8_0",
     "context": 2048,
     "tokens": {
       "repo_name": "<|repo_name|>",
@@ -10,6 +11,7 @@
     }
   },
   "cecil-400m-sql": {
+    "hf": "JackyJoh/Cecil-400M-SQL:BF16",
     "context": 2048,
     "tokens": {
       "repo_name": "<repo_name>",

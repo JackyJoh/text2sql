@@ -5,7 +5,7 @@ import json
 import pytest
 
 from text2sql.build import build
-from text2sql.config import load_model_config
+from text2sql.config import load_model_config, load_models, main
 from text2sql.inputs import PromptInput
 
 
@@ -39,3 +39,32 @@ def test_users_own_file(tmp_path):
     cfg = load_model_config("my-model", path)
     assert cfg.context == 4096
     assert cfg.tokens.fim_middle == "<M>"
+    assert list(load_models(path)) == ["qwen2.5-coder-3b-sql", "cecil-400m-sql", "my-model"]   # shipped ones stay
+
+
+@pytest.mark.parametrize("text, message", [
+    ("{oops", "can't read"),
+    ("[]", "keyed by name"),
+    ('{"mine": {"context": 2048}}', "'mine'.*tokens"),
+    ('{"mine": {"context": 2048, "tokens": {"repo_name": "<R>"}}}', "'mine'.*file_sep"),
+])
+def test_bad_file_says_what_is_wrong(tmp_path, text, message):
+    path = tmp_path / "mine.json"
+    path.write_text(text)
+    with pytest.raises(ValueError, match=message):
+        load_models(path)
+
+
+def test_prints_the_names_for_the_extension(capsys, tmp_path):
+    main([])
+    assert json.loads(capsys.readouterr().out) == ["qwen2.5-coder-3b-sql", "cecil-400m-sql"]
+    with pytest.raises(SystemExit, match="can't read"):
+        main(["--models-file", str(tmp_path / "missing.json")])
+
+
+def test_own_file_can_change_one_field_of_a_shipped_model(tmp_path):
+    path = tmp_path / "mine.json"
+    path.write_text('{"cecil-400m-sql": {"path": "models/cecil.gguf"}}')
+    cfg = load_model_config("cecil-400m-sql", path)
+    assert cfg.path == str(tmp_path / "models" / "cecil.gguf")   # relative to the JSON file
+    assert cfg.tokens == load_model_config("cecil-400m-sql").tokens

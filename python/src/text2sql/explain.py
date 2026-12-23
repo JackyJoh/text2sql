@@ -52,19 +52,33 @@ def explain(sql: str, schema_ddl: str, current_path: str, dialect: str, config: 
                         current_path=current_path, prefix="-- ", suffix=f"\n{query};\n")
         return build(p, t)
 
-    limit = config.context - MAX_ANSWER_TOKENS
+    prompt = fit_prompt(prompt_with, schema_ddl, query, config, MAX_ANSWER_TOKENS, url, tables)
+    partial = (lambda text: on_text(text.strip())) if on_text else None
+    out = call_model(prompt, max_tokens=MAX_ANSWER_TOKENS, stop=["\n", t.file_sep], url=url,
+                     on_text=partial)
+    return replace(out, text=out.text.strip())
+
+
+def fit_prompt(prompt_with: Callable[[str], str], schema_ddl: str, sql: str, config: ModelConfig,
+               answer_tokens: int, url: str, tables: Sequence[Table] = (), text: str = "") -> str:
+    """The finished prompt: with the whole schema if it fits, else with the tables sql needs most.
+    Autocomplete uses this too.
+
+    prompt_with    schema text -> the whole prompt
+    answer_tokens  room to leave for the answer
+    text           more to rank tables by, such as the code around the query
+
+    Raises PromptTooLong if it can't fit.
+    """
+    limit = config.context - answer_tokens
     prompt = prompt_with(schema_ddl)
     n = count_tokens(prompt, url=url)
     if n > limit and tables:
-        prompt, n = fit_tables(rank_tables(tables, sql=query), named_tables(tables, query), limit,
+        prompt, n = fit_tables(rank_tables(tables, sql=sql, text=text), named_tables(tables, sql), limit,
                                build_prompt=prompt_with,
                                count_prompt=lambda text: count_tokens(text, url=url),
                                count_table=lambda text: count_table_tokens(text, url))
     if n > limit:
         raise PromptTooLong(f"prompt is {n} tokens; {config.name} allows {limit} "
-                            f"({config.context} minus {MAX_ANSWER_TOKENS} for the answer)")
-
-    partial = (lambda text: on_text(text.strip())) if on_text else None
-    out = call_model(prompt, max_tokens=MAX_ANSWER_TOKENS, stop=["\n", t.file_sep], url=url,
-                     on_text=partial)
-    return replace(out, text=out.text.strip())
+                            f"({config.context} minus {answer_tokens} for the answer)")
+    return prompt
