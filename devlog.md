@@ -87,16 +87,18 @@ The full design is in `text2sql-model/docs/wrapper_design.md`.
 
 ## Where it stands
 
-Explain works end to end in VS Code. An **Explain** lens sits above every SQL query in Python, TypeScript, and .sql files; clicking it (or highlighting a query, right-clicking, and choosing **text2sql: Explain**) shows the sentence in a hover box. Setup for each half is in `python/START_HERE.md` and `vscode/START_HERE.md`.
+Explain and autocomplete work end to end in VS Code. An **Explain** lens sits above every SQL query in Python, TypeScript, and .sql files; clicking it (or highlighting a query, right-clicking, and choosing **text2sql: Explain**) shows the sentence in a hover box. Autocomplete shows gray text when you pause while typing a query, and Tab accepts it. Setup for each half is in `python/START_HERE.md` and `vscode/START_HERE.md`.
 
 ```
 VS Code extension      vscode/text2sql, TypeScript
   │  textDocument/codeLens: where are the queries? (standard LSP request)
   │  text2sql/explain {sql, path}: explain this one (our own request)
+  │  text2sql/complete {uri, position}: what goes at the cursor? (also ours)
   ▼
 LSP server             python -m text2sql.lsp, built on pygls
   │  find_sql() (detect.py): find the queries in a file
   │  explain(): build the prompt, check its length
+  │  sql_at(), complete(), tidy(): find the query at the cursor, ask, clean up the answer
   ▼
 llama-server           POST /tokenize, then POST /completion
 ```
@@ -107,7 +109,7 @@ The prompt code came over from `text2sql-model/src/wrapper/` into `python/src/te
 
 - **A custom LSP request** (`text2sql/explain`) rather than a standard one like hover. Explain runs only when asked, and the extension controls how the answer is shown.
 - **Model configs in `models.json`.** Each model's marker strings and context length. `build()` takes the markers instead of hard-coding Qwen's, so switching to the 400M is a config name, and users can point at their own JSON.
-- **Token budget.** The prompt must fit in the context minus 96 tokens for the answer (the explain eval's limit). llama-server's `/tokenize` counts it, so the count is exact for whichever model is loaded. The whole schema goes in for now; a prompt that's too long is an error. Picking only the needed tables comes later.
+- **Token budget.** The prompt must fit in the context minus room for the answer: 96 tokens for explain (the eval's limit), 64 for autocomplete, or 256 for a whole query. llama-server's `/tokenize` counts it, so the count is exact for whichever model is loaded. The whole schema goes in if it fits; if not, `select_tables.py` picks the tables the query needs most. A prompt that's still too long is an error.
 - **Only the file's name** (like `reports.py`) reaches the model, never the full path.
 - **Stats in the reply.** llama-server reports tokens written and tokens per second with each answer; the server passes them along, and the extension adds the total time.
 - **A hover box, not the comments API.** We tried an inline block under the query built on VS Code's comments API. It looked heavy (two header rows, and it pushed code down), and it opened VS Code's Comments panel by itself, which an extension can only stop by changing the user's settings. The hover is lighter.
@@ -120,18 +122,23 @@ The prompt code came over from `text2sql-model/src/wrapper/` into `python/src/te
   2. **Split** each string into statements at `;`, skipping any inside quotes, comments, or `$$` bodies. Hand-written, because no library gives back positions for both Postgres and SQLite.
   3. **Check** each piece is SQL. It must start with a SQL word (SELECT, INSERT, …), parse with sqloxide (a SQL parser written in Rust), and pass two guards against English: parsers happily read "Select an option" as `SELECT an AS option`, and "Delete from your cart" as `DELETE FROM your`.
   
-  It lives in the server, not the extension, so autocomplete can reuse it and any LSP editor gets the lenses.
+  It lives in the server, not the extension, so autocomplete reuses it and any LSP editor gets the lenses.
 - **Tests written blind.** Before `detect.py` existed, a separate agent wrote ~190 cases designed to break it, and the coder never saw them. They're now regression tests in `python/tests/detect_cases/`; the gaps we chose to leave are marked as expected failures.
 - **Lens clicks.** Clicking a lens selects the query with the cursor at its start, so the hover opens by its first line. Lenses can't show images, so the icon is VS Code's built-in database cylinder.
+- **Autocomplete skips the parse check.** Half-typed SQL usually doesn't parse, so `sql_at()` only looks for the string the cursor is in and a SQL word at the start.
+- **One clause at a time.** Past the next clause the model is guessing. If a `--` comment above the query says what it should do, the whole query is shown.
+- **Broken suggestions are hidden (`tidy.py`):** ones that don't parse, or that use a table or column the schema doesn't have.
+- **The extension runs llama-server (`serve.py`)** when `text2sql.llamaServerPath` is set, and stops it when VS Code closes. Our models download from Hugging Face the first time; users add their own in a JSON file (`text2sql.modelsFile`).
 
 ### Open
 
 - **The logo** in the hover is drawn for dark themes, and error hovers don't show it.
 - **llama-server** has to be installed by hand; the extension runs it once `text2sql.llamaServerPath` is set.
 - **Detection gaps** we chose to leave: no lens on PRAGMA or VACUUM, and Postgres `BEGIN ATOMIC` function bodies get split.
+- **Downloading a model** through the extension hasn't been tried yet.
 - **F5 sometimes fails once:** the test window opens and closes, and the second F5 works. Probably the previous window still closing; not confirmed.
 
 ## Next up
 
-1. **`sql("...")` and the lockfile.**
-2. **Autocomplete**, in the server and the extension.
+1. **Explore**, in the extension (still to be defined).
+2. **`sql("...")` and the lockfile.**

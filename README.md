@@ -34,16 +34,25 @@ Base Qwen is the same 3B model before fine-tuning. Scores are accuracy on BIRD M
 
 ## How it works
 
-Explain is the first feature, built as a VS Code extension.
+Autocomplete and Explain work today, in a VS Code extension.
+
+Pause while typing a query, and **autocomplete** shows the next part in gray. Press Tab to accept it. You get one clause at a time, or the whole query if a `--` comment above it says what you want:
+
+```sql
+-- number of customers per country
+SELECT
+```
+
+Suggestions that use a table or column your schema doesn't have are hidden.
 
 An **Explain** link appears above every SQL query in your Python, TypeScript, and .sql files. Click it, and a box appears with one sentence describing what the query does, with links to insert it as a comment above the query or copy it. You can also highlight any query, right-click, and choose **text2sql: Explain**.
 
-Behind the scenes, the extension starts a small helper program on your machine. It finds the SQL in your files, turns a query and your schema into a prompt, and asks the model, which runs locally through llama.cpp. Nothing is sent anywhere.
+Behind the scenes, the extension starts a small helper program on your machine. It finds the SQL in your files, turns a query and your schema into a prompt, and asks the model, which runs locally through llama.cpp. The extension can start the model for you, and you can switch models from a list or add your own. Your schema and queries are never sent anywhere.
 
 Install steps will come once the extension is packaged.
 
 ## What you'll be able to do
 
-- **Explain SQL:** highlight a query, see what it does in plain English. This one works today.
-- **Autocomplete:** finish your SQL as you type, in .sql files or in queries inside your code.
+- **Explain SQL:** highlight a query, see what it does in plain English. Works today.
+- **Autocomplete:** finish your SQL as you type, in .sql files or in queries inside your code. Works today.
 - **English to SQL:** write what you need in plain English and get the SQL for it.
