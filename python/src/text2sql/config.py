@@ -5,7 +5,7 @@ The two shipped models are in models.json next to this file. A user adds their o
 file shaped the same way; its models come on top of the shipped ones. For a shipped model it only
 needs the fields that differ, such as where the file is on this computer:
 
-    {"cecil-400m-sql": {"path": "C:/models/custom_400m-BF16.gguf"}}
+    {"cecil-400m-sql": {"path": "C:/models/Cecil-400M-SQL-BF16.gguf"}}
 
 "path" is a GGUF file (absolute, or relative to the JSON file). "hf" is a Hugging Face name, which
 llama-server downloads by itself. If there's a path, hf isn't used.

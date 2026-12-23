@@ -51,7 +51,7 @@ const MODELS: SetupModel[] = [
 		sha256: '91a53ebea3d8b03b506f37b5d556702fcfda3435de0879dc093c296d2ca79990',
 	},
 	{
-		name: 'cecil-400m-sql', title: 'Custom 400M', note: 'Faster, for simple queries', vramBytes: 1.5e9, recommended: false,
+		name: 'cecil-400m-sql', title: 'Cecil 400M', note: 'Faster, for simple queries', vramBytes: 1.5e9, recommended: false,
 		url: `${HUGGING_FACE}/Cecil-400M-SQL/resolve/6ad43e7206399fd1be79afe06cb6c285a16b21e7/Cecil-400M-SQL-BF16.gguf`,
 		file: 'Cecil-400M-SQL-BF16.gguf',
 		bytes: 804229312,

@@ -11,6 +11,7 @@ The custom requests:
 
     text2sql/complete  params {"uri": "...", "position": {"line": 3, "character": 20}}
                        ->  the same shape, or null if the cursor isn't in SQL
+                           With "modelOff": true the model isn't asked, and "text" is empty
 
     text2sql/database  params {}
                        ->  {"name": "shop.db", "dialect": "sqlite", "examples": ["how many customers"]}
@@ -109,13 +110,24 @@ class Settings:
     problem: str = ""   # why the Postgres database can't be used; every request then answers with this
 
 
+def is_sqlite(path: Path) -> bool:
+    """By the name, or by how every SQLite file starts, since people name them anything."""
+    if path.suffix.lower() in SQLITE_FILES:
+        return True
+    try:
+        with path.open("rb") as f:
+            return f.read(16) == b"SQLite format 3\0"
+    except OSError:
+        return False
+
+
 def load_schema(path: str | Path) -> str:
     """Schema text from a .sql file (used as-is) or a SQLite .db file (tables rendered compactly,
     with example values, then the views as written)."""
     path = Path(path)
     if path.suffix == ".sql":
         return path.read_text(encoding="utf-8").strip()
-    if path.suffix in SQLITE_FILES:
+    if is_sqlite(path):
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con:   # read-only
             return "\n".join([*sqlite_tables(con, values=True).values(), *sqlite_views(con)])
     raise ValueError(f"schema must be a .sql or SQLite .db file, got {path.name}")
@@ -138,15 +150,18 @@ def handle_explain(s: Settings, sql: str, path: str,
 
 
 def handle_complete(s: Settings, text: str, language_id: str | None, path: str,
-                    cursor: Position) -> dict | None:
+                    cursor: Position, model_off: bool = False) -> dict | None:
     """The work behind text2sql/complete: what to insert at the cursor. None if the cursor isn't
-    in SQL, and then the model isn't called."""
+    in SQL, and then the model isn't called. With model_off it's never called: the editor only wants
+    to know if this is SQL, so it can load the model."""
     language = LENS_LANGUAGES.get(language_id or "")
     if language is None:
         return None
     query = sql_at(text, language, cursor)
     if query is None:
         return None
+    if model_off:
+        return {"text": "", "tokens": 0, "tokPerSec": 0.0}
     check(s)
     with readable_errors(s.url):
         out = complete(query, text, language, s.schema_ddl, file_name(path), s.dialect, s.config,
@@ -249,7 +264,8 @@ def make_server(s: Settings) -> LanguageServer:
         # the position wouldn't match the text.
         doc = ls.workspace.get_text_document(params.uri)
         cursor = (params.position.line, params.position.character)
-        return await asyncio.to_thread(handle_complete, s, doc.source, doc.language_id, doc.path, cursor)
+        return await asyncio.to_thread(handle_complete, s, doc.source, doc.language_id, doc.path, cursor,
+                                       getattr(params, "modelOff", False))
 
     @server.feature(DATABASE)
     def on_database(ls, params):
@@ -294,7 +310,7 @@ def main(argv: list[str] | None = None) -> None:
         schema_ddl = load_schema(a.schema)
         s = Settings(schema_ddl=schema_ddl, dialect=a.dialect, config=config, url=a.url,
                      tables=read_tables(schema_ddl),
-                     database=Path(a.schema) if Path(a.schema).suffix in SQLITE_FILES else None)
+                     database=Path(a.schema) if is_sqlite(Path(a.schema)) else None)
     else:
         ap.error("--schema is required")
     make_server(s).start_io()

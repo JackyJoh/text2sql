@@ -55,6 +55,9 @@ export interface Backend {
 	databases: Databases;
 	setup(message: SetupMessage): void;   // a click on the setup page
 	needsDownload(model: string): boolean;
+	isOn(): boolean;       // the switch in the status bar
+	toggle(): void;
+	loadModel(): void;
 }
 
 type FromPage =
@@ -62,6 +65,7 @@ type FromPage =
 	| { type: 'ask'; question: string }
 	| { type: 'show'; index: number }      // a question in the history
 	| { type: 'setModel'; name: string }
+	| { type: 'toggle' }
 	| { type: 'copy'; text: string }
 	| { type: 'openSettings' }
 	| { type: 'useDatabase'; id: string }
@@ -130,7 +134,8 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 
 	private receive(message: FromPage) {
 		switch (message.type) {
-			case 'ready': this.show(); this.refresh(); break;
+			case 'ready': this.show(); this.backend.loadModel(); this.refresh(); break;
+			case 'toggle': this.backend.toggle(); break;
 			case 'ask': this.ask(message.question.trim()); break;
 			case 'show':
 				if (!this.busy) { this.run = this.history[message.index]; this.show(); }
@@ -153,6 +158,7 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 	private show() {
 		const state = {
 			setup: this.setup,
+			on: this.backend.isOn(),
 			database: this.database,
 			databases: this.backend.databases.menu(),
 			problem: this.problem,

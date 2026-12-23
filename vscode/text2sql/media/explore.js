@@ -181,7 +181,7 @@
 	function drawAnswer() {
 		const { database, model, run } = state;
 		// Only when it changed: drawing it again would scroll the rows back to the top.
-		const answer = JSON.stringify([run, database, state.problem, model?.status, state.databases]);
+		const answer = JSON.stringify([run, database, state.problem, model?.status, state.databases, state.on]);
 		if (answer === drawnAnswer) { return; }
 		drawnAnswer = answer;
 		$('answer').replaceChildren(...(run?.error ? [] : drawModelProblem(model)), ...(run && !state.problem ? drawRun(run) : drawStart(database)));
@@ -208,11 +208,11 @@
 
 	/** @param {any} model @param {{name: string, recommended: boolean, download: boolean}[]} models */
 	function drawModels(model, models) {
-		drawPicker('models', model.name, model.loaded ? `Loaded: ${model.loaded}` : 'Switch model', models.map((m) => ({
+		drawPicker('models', model.name, model.loaded ? `Loaded: ${model.loaded}` : 'Switch model', [...models.map((m) => ({
 			text: m.name,
 			note: m.name === model.name ? 'current' : m.download ? 'download' : m.recommended ? 'recommended' : '',
 			message: { type: 'setModel', name: m.name },
-		})));
+		})), { text: state.on ? 'Turn off' : 'Turn on', message: { type: 'toggle' } }]);
 	}
 
 	/** @typedef {{id: string, name: string, where: string, kind: string, saved: boolean}} Database */
@@ -244,13 +244,17 @@
 
 	/** Nothing while it's running: that's how it should be. @param {any} model */
 	function drawModelProblem(model) {
+		if (!state.on) { return []; }
 		if (model?.status === 'loading') { return [el('div', 'muted', `Loading ${model.name}…`)]; }
-		if (model?.status === 'off') { return [el('div', 'warning', 'The model isn\'t running. Start llama-server to ask questions.')]; }
+		if (model?.status === 'off') { return [el('div', 'warning', 'The model isn\'t running. To start it, pick it again from its menu above.')]; }
 		return [];
 	}
 
 	/** Before the first question. @param {any} database */
 	function drawStart(database) {
+		if (!state.on) {
+			return [message('muted', 'text2sql is off.', button('link', () => vscode.postMessage({ type: 'toggle' }), 'Turn on'))];
+		}
 		const { current: id, all } = state.databases;
 		if (!id && state.problem) { return drawChooseDatabase(all); }
 		if (state.problem) {

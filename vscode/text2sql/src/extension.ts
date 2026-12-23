@@ -88,10 +88,13 @@ export function activate(context: vscode.ExtensionContext) {
 		databases,
 		setup: (message) => setup.receive(message),
 		needsDownload: (name) => setup.missing(name),
+		isOn,
+		toggle,
+		loadModel: () => llama!.need(),
 	});
 	setup.start();
 	llama = new LlamaServer(() => explore!.updateModel());
-	llama.update();
+	started.then(loadForSqlFile, () => { /* no server, so no use for the model */ });
 
 	context.subscriptions.push(
 		output,
@@ -109,6 +112,8 @@ export function activate(context: vscode.ExtensionContext) {
 		// The server's "Explain" lenses (above each SQL query) run this when clicked.
 		vscode.commands.registerCommand('text2sql.explainRange', explainRange),
 		vscode.commands.registerCommand('text2sql.chooseModel', chooseModel),
+		vscode.commands.registerCommand('text2sql.toggle', toggle),
+		vscode.window.onDidChangeActiveTextEditor(loadForSqlFile),
 		vscode.window.registerWebviewViewProvider(EXPLORE_VIEW, explore),
 		vscode.commands.registerCommand('text2sql.clearExplore', () => explore!.clear()),
 		vscode.commands.registerCommand('text2sql.openExploreTab', () => explore!.openTab()),
@@ -169,6 +174,10 @@ function resolvePath(value: string, isCommand: boolean): string {
 async function beginServer(): Promise<void> {
 	const s = readSettings();
 	problem = undefined;
+	if (!isOn()) {
+		problem = 'text2sql is off. Click "text2sql: off" in the status bar to turn it on.';
+		return;
+	}
 	if (!s.pythonPath) {
 		problem = 'text2sql isn\'t set up yet. Click its icon in the sidebar to install it.';
 		return;
@@ -197,6 +206,26 @@ async function startClient(s: Settings, database: string[], env: Record<string, 
 	});
 	client.onNotification(ASK_PROGRESS, (p: { id: number; sql: string }) => explore!.progress(p));
 	await client.start();
+}
+
+// The switch in the status bar. Off stops both servers: no model in GPU memory, no gray text, no
+// Explain links. It stays off until it's turned on again, also after a restart.
+function isOn(): boolean {
+	return storage.globalState.get('on', true);
+}
+
+async function toggle() {
+	await storage.globalState.update('on', !isOn());
+	restartServer(isOn() ? 'turned on' : 'turned off');
+	if (isOn()) { llama!.need(); } else { llama!.turnOff(); }
+}
+
+// The model takes up to 4 GB of GPU memory, so it's loaded when it's first needed: Explore opens, a
+// .sql file is in front, someone clicks Explain, or types in a query in Python or TypeScript.
+async function loadForSqlFile() {
+	if (vscode.window.activeTextEditor?.document.languageId !== 'sql') { return; }
+	try { await started; } catch { return; }
+	if (!problem) { llama!.need(); }   // a problem: off, not set up, or no database
 }
 
 // Stop the old server, then start a new one. Each restart waits for the one before it, so two
@@ -267,6 +296,7 @@ async function chooseModel() {
 }
 
 async function setModel(name: string) {
+	if (!isOn()) { await toggle(); }
 	if (setup.missing(name)) {
 		setup.open(name);
 		await vscode.commands.executeCommand(`${EXPLORE_VIEW}.focus`);
@@ -277,7 +307,7 @@ async function setModel(name: string) {
 
 async function saveModel(name: string) {
 	if (name === readSettings().model) {
-		llama!.update();   // nothing to save, but if it failed to start, this tries again
+		llama!.need(true);   // nothing to save, but if it failed to start, this tries again
 		return;
 	}
 	// Save it where it's set now, or the old value there would win: the workspace's settings, or
@@ -321,9 +351,35 @@ class LlamaServer implements vscode.Disposable {
 	private queue: Promise<void> = Promise.resolve();   // one start or stop at a time
 	private status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
 	private log = vscode.window.createOutputChannel('text2sql: llama-server');
+	private loadingText = '';
+	private needed = false;                            // until something needs the model, it's not loaded
+	private waiting: (() => void)[] = [];              // for it to finish loading
 	loading = false;
 
-	constructor(private onChange: () => void) { }
+	constructor(private onChange: () => void) {
+		this.status.command = 'text2sql.toggle';
+		this.drawStatus();
+	}
+
+	get isNeeded(): boolean { return this.needed; }
+
+	// Load the model if it isn't. again: also if it was needed before, and failed.
+	need(again = false) {
+		if (!isOn() || (this.needed && !again)) { return; }
+		this.needed = true;
+		this.update();
+	}
+
+	turnOff() {
+		this.needed = false;
+		this.update();
+	}
+
+	// Once it's done loading, or failed to.
+	async loaded(): Promise<void> {
+		await this.queue;
+		if (this.loading) { await new Promise<void>((resolve) => this.waiting.push(resolve)); }
+	}
 
 	// Make what's running match the settings. Does nothing if it already does.
 	update() {
@@ -331,19 +387,21 @@ class LlamaServer implements vscode.Disposable {
 			const s = readSettings();
 			const args = ['-m', 'text2sql.serve', '--llama-server', s.llamaServerPath, '--model', s.model, '--url', s.serverUrl,
 				...modelsFileArgs(s), ...(s.modelFile ? ['--model-file', s.modelFile] : [])];
-			const wanted = s.llamaServerPath && s.pythonPath ? JSON.stringify([s.pythonPath, ...args]) : '';
+			const wanted = this.needed && s.llamaServerPath && s.pythonPath ? JSON.stringify([s.pythonPath, ...args]) : '';
 			if (this.child && this.running === wanted) { return; }
 			await this.stopChild();
 			if (wanted) {
 				this.running = wanted;
 				this.start(s, args);
 			}
+			this.drawStatus();
 		});
 	}
 
 	private start(s: Settings, args: string[]) {
 		const child = spawn(s.pythonPath, args, { windowsHide: true, env: { ...process.env, ...s.pythonEnv } });
 		this.child = child;
+		this.setLoading(true, `loading ${s.model}`);
 		const ended = () => {
 			if (this.child === child) {
 				this.child = undefined;
@@ -361,8 +419,7 @@ class LlamaServer implements vscode.Disposable {
 
 	private show(now: LlamaState, model: string) {
 		this.setLoading(now.state === 'starting', now.download
-			? `$(loading~spin) text2sql: loading ${model} (the first time, it downloads)`
-			: `$(loading~spin) text2sql: loading ${model}`);
+			? `loading ${model} (the first time, it downloads)` : `loading ${model}`);
 		if (now.state === 'failed') { this.showProblem(now.message ?? 'llama-server failed'); }
 		if (now.state === 'in_use' && now.matches === false) {
 			vscode.window.showWarningMessage(`text2sql: llama-server is already running with ${now.model}, not ${model}. `
@@ -372,9 +429,19 @@ class LlamaServer implements vscode.Disposable {
 
 	private setLoading(loading: boolean, text = '') {
 		this.loading = loading;
-		this.status.text = text;
-		if (loading) { this.status.show(); } else { this.status.hide(); }
+		this.loadingText = text;
+		this.drawStatus();
+		if (!loading) { this.waiting.splice(0).forEach((done) => done()); }
 		this.onChange();
+	}
+
+	private drawStatus() {
+		if (setup.needed) { this.status.hide(); return; }
+		this.status.text = !isOn() ? '$(circle-slash) text2sql: off'
+			: this.loading ? `$(loading~spin) text2sql: ${this.loadingText}` : '$(database) text2sql: on';
+		this.status.tooltip = !isOn() ? 'Click to turn on'
+			: this.child ? 'Click to turn off and free the GPU memory' : 'The model loads when you need it. Click to turn off';
+		this.status.show();
 	}
 
 	private async showProblem(message: string) {
@@ -460,8 +527,10 @@ async function suggest(doc: vscode.TextDocument, pos: vscode.Position, context: 
 		const result = await request<ModelResult | null>(COMPLETE, {
 			uri: doc.uri.toString(),
 			position: { line: pos.line, character: pos.character },
+			modelOff: !llama!.isNeeded,
 		}, token);
 		lastSuggestError = undefined;
+		if (result && !llama!.isNeeded) { llama!.need(); return []; }   // it's SQL, so load the model for next time
 		// null: the cursor isn't in SQL.
 		if (!result || !result.text.trim() || token.isCancellationRequested) { return []; }
 		return [new vscode.InlineCompletionItem(result.text, new vscode.Range(pos, pos))];
@@ -523,7 +592,8 @@ async function explainRange(uri: string, range: LspRange) {
 async function requestExplanation(editor: vscode.TextEditor): Promise<{ text: string; stats: string }> {
 	const t0 = performance.now();
 	const settings = readSettings();
-	if (llama!.loading) { throw new Error('The model is still loading. Try again in a moment.'); }
+	llama!.need();
+	await llama!.loaded();
 	const label = modelLabel(settings);   // asked alongside the explain request
 	const result = await request<ModelResult>(EXPLAIN, {
 		sql: editor.document.getText(editor.selection),

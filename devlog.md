@@ -134,16 +134,19 @@ The prompt code came over from `text2sql-model/src/wrapper/` into `python/src/te
 - **Explore can only read.** SQLite files open read-only, and Postgres queries run as a cursor in a read-only transaction. Both stop after 5 seconds and return at most 200 rows.
 - **One Explore page, two places.** The sidebar and the full window show the same state, which lives in the extension, not the page. The sidebar hides the query to leave room for the rows.
 - **Postgres addresses hold passwords,** so they're in VS Code's secret storage and reach Python through an environment variable, never a setting or the command line.
+- **Setup installs everything (`setup.ts`, `install.ts`).** One button gets Python (through uv), llama.cpp and the models, at fixed versions with checksums, into the extension's own folder. Windows only for now.
+- **The Vulkan build of llama.cpp,** not CUDA. It's 40 MB instead of about 700, runs on NVIDIA, AMD and Intel, and other people's benchmarks show little difference on recent cards.
+- **Downloads use Windows' `curl`.** Node's `https` hung once in the F5 window; we never found out why.
+- **SQLite files are found by themselves (`databases.ts`)** in the open folder. If there's only one, it's used.
 
 ### Open
 
 - **The logo** in the hover is drawn for dark themes, and error hovers don't show it.
-- **llama-server** has to be installed by hand; the extension runs it once `text2sql.llamaServerPath` is set.
+- **Setup is Windows only.** Mac and Linux need their own uv and llama.cpp downloads.
 - **Detection gaps** we chose to leave: no lens on PRAGMA or VACUUM, and Postgres `BEGIN ATOMIC` function bodies get split.
-- **Downloading a model** through the extension hasn't been tried yet.
 - **F5 sometimes fails once:** the test window opens and closes, and the second F5 works. Probably the previous window still closing; not confirmed.
 
 ## Next up
 
-1. **Package and publish the extension.**
+1. **Publish the extension.** `npm run package` builds the file.
 2. **`sql("...")` and the lockfile.**

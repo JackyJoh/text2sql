@@ -15,9 +15,9 @@ Both models are supported.
 
 **Qwen 3B** is Qwen2.5-Coder-3B, fine-tuned for SQL. It's the most accurate of the two and the one we recommend.
 
-**Custom 400M** is a much smaller model, trained from scratch. It's lighter and faster, and handles simple queries on small schemas.
+**Cecil 400M** is a much smaller model, trained from scratch. It's lighter and faster, and handles simple queries on small schemas.
 
-| Task | Base Qwen | Qwen 3B | Custom 400M |
+| Task | Base Qwen | Qwen 3B | Cecil 400M |
 |---|---|---|---|
 | English to SQL | 14.9% | 33.7% | 5.2% |
 | Autocomplete | 39.0% | 49.9% | 28.7% |
@@ -28,7 +28,7 @@ Base Qwen is the same 3B model before fine-tuning. Scores are accuracy on BIRD M
 | Model | Download | GPU memory |
 |---|---|---|
 | [Qwen 3B Q8](https://huggingface.co/JackyJoh/Qwen2.5-Coder-3B-SQL) (recommended) | 3.3 GB | 3.7 GB |
-| [Custom 400M](https://huggingface.co/JackyJoh/Cecil-400M-SQL) | 0.8 GB | 1.5 GB |
+| [Cecil 400M](https://huggingface.co/JackyJoh/Cecil-400M-SQL) | 0.8 GB | 1.5 GB |
 
 **Download:** both models are on Hugging Face; GGUF; runs in llama.cpp. Qwen variant is also provided in a full-precision BF16 file.
 
@@ -51,10 +51,17 @@ An **Explain** link appears above every SQL query in your Python, TypeScript, an
 
 Behind the scenes, the extension starts a small helper program on your machine. It finds the SQL in your files, turns a query and your schema into a prompt, and asks the model, which runs locally through llama.cpp. The extension can start the model for you, and you can switch models from a list or add your own. Your schema and queries are never sent anywhere.
 
-The setup steps and a walkthrough are in the [extension's guide](vscode/text2sql/README.md). A one-click install will come once it's packaged.
+Setup is one button that installs everything, including the model. The steps are in the [extension's guide](vscode/text2sql/README.md). It runs on Windows for now.
 
 ## What you'll be able to do
 
 - **Explain SQL:** highlight a query, see what it does in plain English. Works today.
 - **Autocomplete:** finish your SQL as you type, in .sql files or in queries inside your code. Works today.
 - **English to SQL:** write what you need in plain English and get the SQL for it. Works today in Explore; calling it from your code is next.
+
+## License
+
+text2sql is under the MIT license. The models have their own:
+
+- **Cecil 400M:** Apache 2.0. You can use it for anything, including at work.
+- **Qwen 3B:** the [Qwen Research License](https://huggingface.co/Qwen/Qwen2.5-Coder-3B/blob/main/LICENSE), for non-commercial use only. Built with Qwen.

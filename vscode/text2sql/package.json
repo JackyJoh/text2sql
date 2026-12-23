@@ -1,6 +1,7 @@
 {
   "name": "text2sql",
   "publisher": "JackyJoh",
+  "license": "MIT",
   "displayName": "text2sql",
   "description": "Ask your database questions, autocomplete SQL, and explain it, with a local model.",
   "version": "0.0.1",
@@ -34,6 +35,10 @@
       {
         "command": "text2sql.chooseModel",
         "title": "text2sql: Choose Model"
+      },
+      {
+        "command": "text2sql.toggle",
+        "title": "text2sql: Turn On or Off"
       },
       {
         "command": "text2sql.clearExplore",

@@ -10,7 +10,7 @@ from pygls.lsp.client import LanguageClient
 
 from fake_server import FakeServer
 from text2sql.config import load_model_config
-from text2sql.lsp import ASK, ASK_PROGRESS, DATABASE, RUN, Settings, handle_database, handle_run
+from text2sql.lsp import ASK, ASK_PROGRESS, DATABASE, RUN, Settings, handle_database, handle_run, is_sqlite, load_schema
 
 DDL = "CREATE TABLE customers (id integer, name text);"
 
@@ -62,3 +62,12 @@ def test_no_database():
     s = Settings(schema_ddl=DDL, dialect="postgres", config=load_model_config("qwen2.5-coder-3b-sql"), url="")
     assert handle_database(s) == {"name": None, "dialect": "postgres", "examples": []}
     assert "no database" in handle_run(s, "SELECT 1")["error"]
+
+
+def test_a_sqlite_file_with_any_name(tmp_path):
+    for name in ("shop.db3", "shop.DB", "shop.data"):
+        with closing(sqlite3.connect(tmp_path / name)) as con:
+            con.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY)")
+        assert is_sqlite(tmp_path / name) and "customers" in load_schema(tmp_path / name)
+    (tmp_path / "notes.txt").write_text("hello")
+    assert not is_sqlite(tmp_path / "notes.txt") and not is_sqlite(tmp_path / "missing.data")

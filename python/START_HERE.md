@@ -44,7 +44,7 @@ Names in these sketches aren't final.
 | Schema from live Postgres (`postgres.py`) | Done |
 | Schema from DDL in code | New |
 | Explore: `ask()` writes a query from a question, `run()` runs it read-only on SQLite or Postgres | Done |
-| Starting llama-server (`serve.py`), used by the extension | Done; installing llama.cpp is still by hand |
+| Starting llama-server (`serve.py`), used by the extension | Done; the extension's setup installs llama.cpp |
 | Testing suggestions on the database | New |
 | `sql()` and the lockfile | New |
 | Autocomplete in the server: `complete()` and the `text2sql/complete` request | Done. Suggestions are cut to one clause and checked against the schema, not on the database |

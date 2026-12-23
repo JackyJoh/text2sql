@@ -175,3 +175,10 @@ def test_end_to_end_over_lsp(server, tmp_path):
     assert in_sql.text == " country = 'US'"
     assert not_in_sql is None
     assert gap(server) == ('q = "SELECT name FROM customers WHERE', '"\n')
+
+
+def test_model_off_only_says_if_its_sql():
+    s = Settings(schema_ddl=SCHEMA, dialect="sqlite", config=QWEN, url="http://127.0.0.1:9")   # nothing there: asking the model would fail
+    sql = 'q = "SELECT name FROM customers "\n'
+    assert handle_complete(s, sql, "python", "a.py", (0, 31), model_off=True)["text"] == ""
+    assert handle_complete(s, sql, "python", "a.py", (0, 1), model_off=True) is None
