@@ -15,8 +15,6 @@ Autocomplete, English to SQL, and SQL explanations with a model that runs entire
 
 ## Models
 
-Both models are supported.
-
 **Qwen 3B** is Qwen2.5-Coder-3B, fine-tuned for SQL. It's the most accurate of the two and the one we recommend.
 
 **Cecil 400M** is a much smaller model, trained from scratch. It's lighter and faster, and handles simple queries on small schemas.
@@ -34,7 +32,7 @@ Base Qwen is the same 3B model before fine-tuning. Scores are accuracy on BIRD M
 | [Qwen 3B Q8](https://huggingface.co/JackyJoh/Qwen2.5-Coder-3B-SQL) (recommended) | 3.3 GB | 3.7 GB |
 | [Cecil 400M](https://huggingface.co/JackyJoh/Cecil-400M-SQL) | 0.8 GB | 1.5 GB |
 
-**Download:** both models are on Hugging Face; GGUF; runs in llama.cpp. Qwen variant is also provided in a full-precision BF16 file.
+Both models are GGUF files on Hugging Face and run in llama.cpp. Qwen 3B also comes as a full-precision BF16 file.
 
 ## How it works
 
@@ -57,11 +55,11 @@ Behind the scenes, the extension starts a small helper program on your machine. 
 
 Setup is one button that installs everything, including the model. The steps are in the [extension's guide](vscode/text2sql/README.md). It runs on Windows for now.
 
-## What you'll be able to do
+## What it does
 
 - **Explain SQL:** highlight a query, see what it does in plain English. Works today.
 - **Autocomplete:** finish your SQL as you type, in .sql files or in queries inside your code. Works today.
-- **English to SQL:** write what you need in plain English and get the SQL for it. Works today in Explore; calling it from your code is next.
+- **English to SQL:** write what you need in plain English and get the SQL for it. Works today in Explore. Calling it from your code is next.
 
 ## License
 

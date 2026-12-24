@@ -58,7 +58,7 @@ Postgres addresses are kept in VS Code's secret storage, not in your settings. T
 
 Check the query before you use a number from it. The model can misread a question and still return rows that look right. If it does, say exactly what you want: "revenue per country, not counting cancelled orders".
 
-text2sql can't change your data. Queries that would are blocked. Queries stop after 5 seconds and show the first 200 rows.
+text2sql can only read your data, and blocks any query that would change it. Queries that take longer than 5 seconds are stopped, and you see the first 200 rows.
 
 If your database has a lot of tables, the model only sees the ones that look related to your question. If it uses the wrong table, put the right one's name in the question.
 
@@ -70,6 +70,8 @@ For wide tables, click the full window button at the top of the panel.
 
 1. Start typing a query, then pause. The next part appears in gray.
 2. Press Tab to accept it.
+
+The first time, nothing appears for a few seconds while the model loads. Keep typing, or pause again.
 
 To get a whole query, write what you want in a `--` comment on the line above, type `SELECT`, and pause:
 
@@ -137,7 +139,7 @@ You don't need any of these for a normal setup.
 | `text2sql.schemaPath` | A `.sql` file with your `CREATE TABLE` statements, if you have no database to connect to. Then pick that file from the database list |
 | `text2sql.dialect` | `postgres` or `sqlite`, for the file in `schemaPath` |
 | `text2sql.llamaServerPath` | Your own `llama-server.exe` |
-| `text2sql.pythonPath` | Your own Python, with the `text2sql` package installed |
+| `text2sql.pythonPath` | Your own Python, with this repo's `python/` folder installed as a package |
 | `text2sql.serverUrl` | Where llama-server listens. The default is `http://127.0.0.1:8080` |
 
 ## Uninstall
@@ -159,9 +161,9 @@ text2sql is under the MIT license. The models have their own:
 
 ## Development
 
-1. Set up `python/` by following its [START_HERE.md](https://github.com/JackyJoh/text2sql/blob/main/python/START_HERE.md).
+1. To run the Python tests, set up `python/` by following its [START_HERE.md](https://github.com/JackyJoh/text2sql/blob/main/python/START_HERE.md).
 2. Run `npm install` in `vscode/text2sql/`.
-3. Open the repo in VS Code and press F5. A second window opens with the extension running on `examples/shop`.
+3. Open the repo in VS Code and press F5. A second window opens with the extension running on `examples/shop`. If it shows the setup page, click **Install**.
 4. After a change, press Ctrl+Shift+F5.
 
 To build the `.vsix` file, raise `version` in `package.json` and run `npm run package`.
