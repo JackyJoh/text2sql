@@ -124,4 +124,6 @@ def test_example_questions():
     shop = SCHEMA + "\nCREATE TABLE orders (id int, customer_id int REFERENCES customers(id), created_at date);"
     assert example_questions(read_tables(shop)) == ["how many customers", "orders per customer", "latest 5 orders"]
     assert example_questions(read_tables("CREATE TABLE tv_show (id int);")) == ["how many tv shows"]
+    movies = "CREATE TABLE movies (id int);\nCREATE TABLE ratings (movie_id int REFERENCES movies(id));"
+    assert example_questions(read_tables(movies))[1] == "ratings per movie"
     assert example_questions(()) == []

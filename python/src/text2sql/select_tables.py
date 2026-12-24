@@ -417,10 +417,17 @@ def split_words(text: str) -> list[str]:
     return [singular(word) for word in re.findall(r"[^\W_]+", text.lower())]
 
 
+# Words where "ies" isn't a "y": movies -> movie, not movy.
+_IES_TO_IE = ("movies", "cookies", "calories", "rookies", "zombies", "selfies", "hoodies", "brownies", "smoothies")
+_NO_SINGULAR = ("series", "species")
+
+
 def singular(word: str) -> str:
     """Rough on purpose ("status" -> "statu"). It only has to treat both sides the same, so that
     "customer" in a question matches a table called customers."""
-    if len(word) > 4 and word.endswith("ies"):
+    if word.endswith(_NO_SINGULAR):
+        return word
+    if len(word) > 4 and word.endswith("ies") and not word.endswith(_IES_TO_IE):
         return word[:-3] + "y"
     if len(word) > 2 and word.endswith("s") and not word.endswith("ss"):
         return word[:-1]

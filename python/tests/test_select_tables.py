@@ -226,6 +226,8 @@ class FakeEmbedder:
 def test_split_words():
     assert split_words("customerId") == split_words("customer_id") == split_words("Customer IDs")
     assert split_words("categories") == split_words("category")
+    assert split_words("movies") == split_words("movie")
+    assert split_words("tv_series") == ["tv", "series"]
 
 
 def test_explain_order():

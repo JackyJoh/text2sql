@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
 
 - When the query is hidden, it stays hidden while the model writes it
 - History keeps your last 10 questions, and you can hide it, delete one question, or clear it
 - Name your Postgres databases
+- Fixed the example question "ratings per movy"
 
 ## 1.0.0
 
