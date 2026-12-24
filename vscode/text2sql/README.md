@@ -36,7 +36,7 @@ Click the database name at the top left of the text2sql panel to open the list.
 
 - **SQLite in your project:** it's in the list already. If there's only one, it's selected for you.
 - **SQLite somewhere else:** click **Open SQLite file…**
-- **Postgres:** click **Connect to Postgres…** and enter the address.
+- **Postgres:** click **Connect to Postgres…**, enter the address, then give it a name. To rename it later, click the pencil next to it in the list.
 
 A Postgres address looks like this:
 
@@ -55,6 +55,8 @@ Postgres addresses are kept in VS Code's secret storage, not in your settings. T
 1. Type a question in the text2sql panel, like "top 5 customers by revenue".
 2. Press Enter.
 3. The rows appear below. Click **Show query** to see the SQL.
+
+Your last 10 questions are under **History**. Click the heading to hide them, the × on one to delete it, or **Clear** to delete them all.
 
 Check the query before you use a number from it. The model can misread a question and still return rows that look right. If it does, say exactly what you want: "revenue per country, not counting cancelled orders".
 

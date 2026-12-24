@@ -61,7 +61,7 @@ main div:empty { display: none; }
 .menu { position: absolute; z-index: 1; left: -8px; top: calc(100% + 6px); min-width: 220px; padding: 4px 0; background: var(--bg-menu); border: 1px solid var(--line-strong); border-radius: 2px; }
 .menu div { display: flex; }
 .menu button { display: flex; flex: 1; justify-content: space-between; gap: 16px; padding: 3px 8px; white-space: nowrap; }
-.menu .remove { flex: none; color: var(--muted); }
+.menu .remove { flex: none; align-items: center; color: var(--muted); }
 .menu .remove:hover { color: var(--text); }
 .menu button:hover, .row:hover { background: var(--hover); }
 
@@ -88,6 +88,14 @@ th:last-child, td:last-child { padding-right: 4px; }
 .row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row span + span { flex: none; }
 .row.current { background: var(--selected); }
+.past { display: flex; margin: 0 -8px; }
+.past .row { flex: 1; min-width: 0; margin: 0; }
+.past .remove { flex: none; padding: 0 8px; color: var(--muted); opacity: 0; }
+.past:hover .remove, .past .remove:focus-visible { opacity: 1; }
+.past .remove:hover { color: var(--text); }
+#history h2 { margin: 0; }
+.bar .fold { display: flex; align-items: center; gap: 4px; margin: 0; }
+.fold.closed .icon { transform: rotate(-90deg); }
 h2 { margin: 0 0 4px; font-size: 12px; font-weight: normal; color: var(--muted); }
 
 /* setup, before Explore can be used */

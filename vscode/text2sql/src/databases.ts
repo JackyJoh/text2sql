@@ -15,7 +15,7 @@ const MAX_FOUND = 20;   // my pick
 
 export interface Database {
 	id: string;       // 'file' for the one in the settings, a path, or "me@localhost:5432/shop"
-	name: string;     // "shop.db", "shop"
+	name: string;     // "shop.db", "shop", or what the user called it
 	where: string;    // its folder or server, to tell two with the same name apart
 	kind: 'file' | 'sqlite' | 'postgres';
 	saved: boolean;   // the user added it, so they can take it off the list
@@ -136,8 +136,28 @@ export class Databases {
 		// The same database again, maybe with a new password, takes the old one's place.
 		const id = `${server}/${name}`;
 		await this.context.secrets.store(this.secretKey(id), address);
-		await this.save({ id, name, where: server, kind: 'postgres', saved: true });
+		const before = this.saved.find((d) => d.id === id)?.name;
+		await this.save({ id, name: await this.askName(before ?? name) ?? before ?? name, where: server, kind: 'postgres', saved: true });
 		await this.use(id);
+	}
+
+	// Only the name on the list. The database itself keeps its own.
+	async rename(id: string) {
+		const name = await this.askName(this.saved.find((d) => d.id === id)?.name ?? '');
+		if (!name) { return; }
+		await this.context.workspaceState.update('databases', this.saved.map((d) => d.id === id ? { ...d, name } : d));
+		this.host.listed();
+	}
+
+	// undefined if they press Escape or leave it empty.
+	private async askName(name: string): Promise<string | undefined> {
+		const typed = await vscode.window.showInputBox({
+			title: 'Name this database',
+			value: name,
+			prompt: 'Only changes the name in text2sql\'s list.',
+			ignoreFocusOut: true,
+		});
+		return typed?.trim() || undefined;
 	}
 
 	// Ask Python whether the address works (main in postgres.py), before saving it.

@@ -20,7 +20,7 @@ const ASK = 'text2sql/ask';
 const RUN = 'text2sql/run';
 export const ASK_PROGRESS = 'text2sql/askProgress';
 
-const MAX_HISTORY = 20;          // my pick
+const MAX_HISTORY = 10;          // my pick
 const CHECK_MODEL_MS = 5000;     // my pick: how often to look for a llama-server that isn't there yet
 
 interface DatabaseInfo { name: string | null; dialect: string; examples: string[] }
@@ -64,6 +64,8 @@ type FromPage =
 	| { type: 'ready' }
 	| { type: 'ask'; question: string }
 	| { type: 'show'; index: number }      // a question in the history
+	| { type: 'forgetQuestion'; id: number }
+	| { type: 'clearHistory' }
 	| { type: 'setModel'; name: string }
 	| { type: 'toggle' }
 	| { type: 'copy'; text: string }
@@ -71,6 +73,7 @@ type FromPage =
 	| { type: 'useDatabase'; id: string }
 	| { type: 'openFile' }
 	| { type: 'connectPostgres' }
+	| { type: 'renameDatabase'; id: string }
 	| { type: 'forgetDatabase'; id: string }
 	| SetupMessage;
 
@@ -140,12 +143,15 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 			case 'show':
 				if (!this.busy) { this.run = this.history[message.index]; this.show(); }
 				break;
+			case 'forgetQuestion': this.history = this.history.filter((r) => r.id !== message.id); this.show(); break;
+			case 'clearHistory': this.history = []; this.show(); break;
 			case 'setModel': this.backend.setModel(message.name); break;
 			case 'copy': vscode.env.clipboard.writeText(message.text); break;
 			case 'openSettings': vscode.commands.executeCommand('workbench.action.openSettings', 'text2sql.schemaPath'); break;
 			case 'useDatabase': this.backend.databases.use(message.id); break;
 			case 'openFile': this.backend.databases.openFile(); break;
 			case 'connectPostgres': this.backend.databases.connectPostgres(); break;
+			case 'renameDatabase': this.backend.databases.rename(message.id); break;
 			case 'forgetDatabase': this.backend.databases.forget(message.id); break;
 			case 'setup': this.backend.setup(message); break;
 		}
@@ -170,6 +176,7 @@ export class Explore implements vscode.WebviewViewProvider, vscode.Disposable {
 			})),
 			run: this.run,
 			history: this.history.map((r) => ({
+				id: r.id,
 				question: r.question,
 				current: r === this.run,
 				outcome: r.result?.blocked ? 'blocked' : r.error || r.result?.error ? 'failed' : 'ok',

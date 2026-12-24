@@ -25,8 +25,9 @@
 	// The sidebar hides the query, to leave room for the rows. The tab has room for both.
 	const inTab = document.body.dataset.place === 'tab';
 	// What this page remembers itself. VS Code gives it back if the page is closed and reopened.
-	const saved = { question: '', showQuery: false, lastAsked: '', ...vscode.getState() };
+	const saved = { question: '', showQuery: false, showHistory: true, lastAsked: '', ...vscode.getState() };
 	const save = (/** @type {object} */ changes) => vscode.setState(Object.assign(saved, changes));
+	const showsQuery = () => inTab || saved.showQuery;
 
 	/** An element with a class, holding text and other elements. Text is never read as HTML.
 	 * @param {string} tag @param {string} cls @param {...(Node | string | false | undefined)} children */
@@ -42,13 +43,16 @@
 		b.addEventListener('click', onClick);
 		return b;
 	}
-	function downArrow() {
+	const downArrow = () => icon('M3.5 6L8 10.5 12.5 6');
+	const pencil = () => icon('M3 13l.7-3L10.5 3.2l2.3 2.3L6 12.3z');
+	/** @param {string} shape */
+	function icon(shape) {
 		const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
 		svg.setAttribute('viewBox', '0 0 16 16');
 		svg.setAttribute('class', 'icon');
 		svg.setAttribute('aria-hidden', 'true');
 		const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-		path.setAttribute('d', 'M3.5 6L8 10.5 12.5 6');
+		path.setAttribute('d', shape);
 		svg.append(path);
 		return svg;
 	}
@@ -88,8 +92,7 @@
 		drawRunButton();
 		drawQuery(run);
 		drawAnswer();
-		$('history').replaceChildren(...(history.length
-			? [el('h2', '', 'History'), ...history.map(drawHistoryItem)] : []));
+		drawHistory(history);
 	}
 
 	const setupMessage = (/** @type {object} */ message) => vscode.postMessage({ type: 'setup', ...message });
@@ -187,16 +190,25 @@
 		$('answer').replaceChildren(...(run?.error ? [] : drawModelProblem(model)), ...(run && !state.problem ? drawRun(run) : drawStart(database)));
 	}
 
-	/** A name that opens a menu. Picking an item sends its message; its ×, if it has one, sends remove.
+	/** A name that opens a menu. Picking an item sends its message; its pencil and ×, if it has them,
+	 * send rename and remove.
 	 * @param {string} id @param {string} name @param {string} title
-	 * @param {{text: string, note?: string, message: object, remove?: object}[]} items */
+	 * @param {{text: string, note?: string, message: object, rename?: object, remove?: object}[]} items */
 	function drawPicker(id, name, title, items) {
 		const toggle = button('picked', () => { open = open === id ? '' : id; draw(); }, el('span', '', name), downArrow());
 		toggle.title = title;
 		toggle.setAttribute('aria-expanded', String(open === id));
 		$(id).replaceChildren(toggle, ...(open === id ? [el('div', 'menu', ...items.map((item) =>
 			el('div', '', button('', () => { open = ''; vscode.postMessage(item.message); draw(); },
-				el('span', '', item.text), el('span', 'muted', item.note)), item.remove && removeButton(item.text, item.remove))))] : []));
+				el('span', '', item.text), el('span', 'muted', item.note)), item.rename && renameButton(item.text, item.rename),
+				item.remove && removeButton(item.text, item.remove))))] : []));
+	}
+	/** @param {string} name @param {object} message */
+	function renameButton(name, message) {
+		const b = button('remove', () => { open = ''; vscode.postMessage(message); draw(); }, pencil());
+		b.title = `Rename ${name}`;
+		b.setAttribute('aria-label', b.title);
+		return b;
 	}
 	/** @param {string} name @param {object} message */
 	function removeButton(name, message) {
@@ -224,6 +236,7 @@
 				// Two called "shop": say where each one is.
 				note: d.id === current ? 'current' : all.some((other) => other !== d && other.name === d.name) ? d.where : '',
 				message: { type: 'useDatabase', id: d.id },
+				rename: d.kind === 'postgres' ? { type: 'renameDatabase', id: d.id } : undefined,
 				remove: d.saved ? { type: 'forgetDatabase', id: d.id } : undefined,
 			})),
 			{ text: 'Open SQLite file…', message: { type: 'openFile' } },
@@ -277,7 +290,7 @@
 	function drawRun(run) {
 		const { answer, result } = run;
 		const parts = [];
-		if (run.phase === 'asking' && !run.partial) { parts.push(el('div', 'muted', 'Writing the query…')); }
+		if (run.phase === 'asking' && !(run.partial && showsQuery())) { parts.push(el('div', 'muted', 'Writing the query…')); }
 		if (run.phase === 'running') { parts.push(el('div', 'muted', 'Running…')); }
 		if (run.phase !== 'done') { return parts; }
 
@@ -306,15 +319,14 @@
 	/** @param {any} run */
 	function drawQuery(run) {
 		const answer = run?.answer;
-		if (!answer && run?.partial) {   // the model is still writing it
+		if (!answer && run?.partial && showsQuery()) {   // the model is still writing it
 			$('query').replaceChildren(el('div', 'bar', 'Writing the query…'), el('pre', 'sql', ...colored(run.partial)));
 			return;
 		}
 		if (!answer?.sql) { $('query').replaceChildren(); return; }
 		// When something went wrong, the query is what you want to look at.
 		const failed = run.phase === 'done' && (run.error || run.result?.error || (!run.result && answer.problem));
-		// While it runs it stays, so a slow query doesn't leave the page empty.
-		const visible = inTab || failed || saved.showQuery || run.phase === 'running';
+		const visible = showsQuery() || failed;
 		const toggle = !inTab && !failed && button('', () => { save({ showQuery: !saved.showQuery }); drawQuery(run); },
 			saved.showQuery ? 'Hide query' : 'Show query');
 		const copy = button('', () => {
@@ -366,6 +378,16 @@
 		return n === 1 ? '1 row' : `${n} rows`;
 	}
 
+	/** The heading folds the list. @param {any[]} history */
+	function drawHistory(history) {
+		if (!history.length) { $('history').replaceChildren(); return; }
+		const fold = button(saved.showHistory ? 'fold' : 'fold closed', () => { save({ showHistory: !saved.showHistory }); drawHistory(state.history); },
+			downArrow(), el('span', '', 'History'));
+		fold.setAttribute('aria-expanded', String(saved.showHistory));
+		$('history').replaceChildren(
+			el('div', 'bar', el('h2', '', fold), saved.showHistory && button('', () => vscode.postMessage({ type: 'clearHistory' }), 'Clear')),
+			...(saved.showHistory ? history.map(drawHistoryItem) : []));
+	}
 	/** @param {any} item @param {number} index */
 	function drawHistoryItem(item, index) {
 		const note = item.outcome !== 'ok' ? item.outcome
@@ -376,7 +398,7 @@
 			vscode.postMessage({ type: 'show', index });
 		}, el('span', '', item.question), el('span', 'muted', note));
 		b.title = item.question;
-		return b;
+		return el('div', 'past', b, removeButton(item.question, { type: 'forgetQuestion', id: item.id }));
 	}
 
 	runButton.addEventListener('click', ask);
@@ -399,8 +421,7 @@
 		if (e.data.partial !== undefined) {
 			if (busy()) {
 				state.run.partial = e.data.partial;
-				drawQuery(state.run);
-				drawAnswer();
+				if (showsQuery()) { drawQuery(state.run); drawAnswer(); }
 			}
 			return;
 		}

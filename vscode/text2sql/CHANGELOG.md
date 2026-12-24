@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- When the query is hidden, it stays hidden while the model writes it
+- History keeps your last 10 questions, and you can hide it, delete one question, or clear it
+- Name your Postgres databases
+
 ## 1.0.0
 
 First release.
