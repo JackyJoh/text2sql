@@ -4,6 +4,8 @@ Ask your database questions in plain English, autocomplete SQL as you type, and 
 
 Works with Postgres and SQLite, in `.sql` files and in SQL inside Python and TypeScript.
 
+![Asking a question in the text2sql panel, then explaining a query](https://raw.githubusercontent.com/JackyJoh/text2sql/main/assets/demo-ask-explain.gif)
+
 ## Requirements
 
 - 64-bit Windows 10 or 11
@@ -63,6 +65,8 @@ If your database has a lot of tables, the model only sees the ones that look rel
 For wide tables, click the full window button at the top of the panel.
 
 ## Autocomplete
+
+![Accepting an autocomplete suggestion with Tab](https://raw.githubusercontent.com/JackyJoh/text2sql/main/assets/demo-autocomplete.gif)
 
 1. Start typing a query, then pause. The next part appears in gray.
 2. Press Tab to accept it.

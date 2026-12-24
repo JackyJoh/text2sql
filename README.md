@@ -9,6 +9,10 @@
 
 Autocomplete, English to SQL, and SQL explanations with a model that runs entirely on your own machine. No API keys, no cloud, and your schema and queries never leave your computer.
 
+![Asking a question in the text2sql panel, then explaining a query](assets/demo-ask-explain.gif)
+
+![Accepting an autocomplete suggestion with Tab](assets/demo-autocomplete.gif)
+
 ## Models
 
 Both models are supported.
